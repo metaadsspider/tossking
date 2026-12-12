@@ -1,0 +1,16 @@
+{
+  "name": "tossking-api",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "TossKing API — Cloudflare Worker + D1 backend",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute tossking-db --remote --file schema.sql",
+    "db:init:local": "wrangler d1 execute tossking-db --local --file schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

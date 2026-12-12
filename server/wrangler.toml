@@ -1,0 +1,27 @@
+name = "tossking-api"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# CORS origin allowed to call this API.
+# "*" works from anywhere — fine to start with.
+# After your site is live, lock it to your real domain, e.g. "https://tossking.vercel.app"
+# (comma-separate multiple origins if needed) and re-run `wrangler deploy`.
+[vars]
+ALLOWED_ORIGIN = "*"
+
+# ---------------------------------------------------------------
+# D1 database binding.
+# 1. Create the database:  wrangler d1 create tossking-db
+# 2. Copy the printed database_id below (keep the quotes).
+# 3. Create the tables:    npm run db:init
+# ---------------------------------------------------------------
+[[d1_databases]]
+binding = "DB"
+database_name = "tossking-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Owner bootstrap secret — set it once (it is stored encrypted):
+#   wrangler secret put BOOTSTRAP_SECRET
+# Then create your owner account on the site's login page
+# ("First-time owner setup") using that secret.
+# Do NOT put the real secret in this file.
