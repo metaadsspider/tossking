@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { useDB, fmtCoins, fmtDateTime, requestDeposit } from '../store/db';
 import { useOutletContext } from 'react-router-dom';
 import { useToast } from '../store/toast';
-import { Icon, SectionTitle, EmptyState, StatusBadge, CopyBtn, Modal } from '../components/ui';
+import { Icon, SectionTitle, EmptyState, StatusBadge, CopyBtn, Modal, ProofImage } from '../components/ui';
 
 const QUICK = [100, 200, 500, 1000];
 
@@ -24,7 +24,10 @@ async function compressImage(file) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(img.width * scale);
   canvas.height = Math.round(img.height * scale);
-  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; // JPEG has no alpha: avoid black backgrounds on transparent PNGs
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL('image/jpeg', 0.72);
 }
 
@@ -202,8 +205,8 @@ export default function Deposit() {
         <div className="rows">
           {myDeposits.map((d) => (
             <div className="row-card" key={d.id}>
-              {d.screenshot ? (
-                <img src={d.screenshot} className="screenshot-thumb" onClick={() => setViewShot(d)} alt="proof" />
+              {d.hasScreenshot || d.screenshot ? (
+                <ProofImage deposit={d} className="screenshot-thumb" onClick={() => setViewShot(d)} alt="proof" />
               ) : (
                 <span className="term-ic"><Icon name="image" size={18} /></span>
               )}
@@ -235,7 +238,7 @@ export default function Deposit() {
       <Modal open={!!viewShot} onClose={() => setViewShot(null)} title="Payment screenshot">
         {viewShot && (
           <div style={{ textAlign: 'center' }}>
-            <img src={viewShot.screenshot} alt="Payment proof" style={{ maxWidth: '100%', borderRadius: 12 }} />
+            <ProofImage deposit={viewShot} alt="Payment proof" style={{ maxWidth: '100%', borderRadius: 12 }} />
             <div className="text-muted2 mt12" style={{ fontSize: 13 }}>
               {viewShot.name} (@{viewShot.username}) · ₹{fmtCoins(viewShot.amount)} · UTR {viewShot.txnRef}
             </div>

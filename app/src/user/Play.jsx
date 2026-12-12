@@ -45,8 +45,11 @@ export default function Play() {
 
   const switchGame = (g) => {
     if (phase === 'animating') return;
+    clearTimeout(timerRef.current);
     setGame(g);
     setChoice('');
+    setLastBet(null);
+    setPhase('idle');
   };
 
   const play = async () => {

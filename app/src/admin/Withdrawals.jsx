@@ -16,8 +16,13 @@ export default function Withdrawals() {
 
   const userOf = (w) => db.users.find((u) => u.id === w.userId);
 
+  const [busy, setBusy] = useState(false);
+
   const doApprove = async () => {
+    if (busy) return;
+    setBusy(true);
     const res = await approveWithdrawal(pay.id);
+    setBusy(false);
     if (res.error) {
       toast.error(res.error);
       return;
@@ -27,7 +32,10 @@ export default function Withdrawals() {
   };
 
   const doReject = async () => {
+    if (busy) return;
+    setBusy(true);
     const res = await rejectWithdrawal(rejecting.id, reason);
+    setBusy(false);
     if (res.error) {
       toast.error(res.error);
       return;
@@ -168,7 +176,7 @@ export default function Withdrawals() {
             </div>
             <div className="modal-foot" style={{ padding: '12px 0 4px' }}>
               <button className="btn btn-ghost" onClick={() => setPay(null)}>Cancel</button>
-              <button className="btn btn-green" onClick={doApprove}>
+              <button className="btn btn-green" onClick={doApprove} disabled={busy}>
                 <Icon name="check" size={15} /> I have paid ₹{fmtCoins(pay.amount)}
               </button>
             </div>
@@ -193,7 +201,7 @@ export default function Withdrawals() {
             </div>
             <div className="modal-foot" style={{ padding: 0 }}>
               <button className="btn btn-ghost" onClick={() => setRejecting(null)}>Cancel</button>
-              <button className="btn btn-red" onClick={doReject}>
+              <button className="btn btn-red" onClick={doReject} disabled={busy}>
                 <Icon name="x" size={15} /> Reject &amp; refund
               </button>
             </div>

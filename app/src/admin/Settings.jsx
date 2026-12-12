@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { useDB, saveSettings, resetAllData, fmtCoins, MODE } from '../store/db';
 import { useToast } from '../store/toast';
+import { useAuth } from '../store/auth';
+import { useNavigate } from 'react-router-dom';
 import { Icon, Modal } from '../components/ui';
 
 export default function Settings() {
   const db = useDB();
   const toast = useToast();
+  const { logout } = useAuth();
+  const navigate = useNavigate();
   const s = db.settings;
 
   const [form, setForm] = useState({ ...s });
@@ -28,6 +32,14 @@ export default function Settings() {
       maxBet: Math.max(1, Math.floor(Number(form.maxBet) || 1)),
       payoutRate: Math.min(100, Math.max(50, Math.floor(Number(form.payoutRate) || 95))),
     };
+    if (patch.minBet > patch.maxBet) {
+      toast.error('Minimum bet cannot be higher than the maximum bet');
+      return;
+    }
+    if (patch.minWithdraw > patch.maxWithdraw) {
+      toast.error('Minimum withdrawal cannot be higher than the maximum withdrawal');
+      return;
+    }
     const res = await saveSettings(patch);
     if (res.error) {
       toast.error(res.error);
@@ -158,7 +170,9 @@ export default function Settings() {
             onClick={() => {
               resetAllData();
               setConfirmReset(false);
-              toast.info('All data reset to defaults');
+              logout(); // the old session no longer matches the reset data
+              navigate('/login', { replace: true });
+              toast.info('All data reset to defaults — please log in again');
             }}
           >
             <Icon name="refresh" size={14} /> Yes, reset everything

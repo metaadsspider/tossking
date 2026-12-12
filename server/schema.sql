@@ -24,6 +24,13 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+-- Failed-login counter (brute-force protection)
+CREATE TABLE IF NOT EXISTS login_attempts (
+  username     TEXT PRIMARY KEY,
+  fails        INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT
+);
+
 CREATE TABLE IF NOT EXISTS deposits (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL,

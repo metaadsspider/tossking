@@ -18,7 +18,7 @@ ALLOWED_ORIGIN = "*"
 [[d1_databases]]
 binding = "DB"
 database_name = "tossking-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "bf7f31b1-0bfb-4737-bba8-f07c6a9a80b8"
 
 # Owner bootstrap secret — set it once (it is stored encrypted):
 #   wrangler secret put BOOTSTRAP_SECRET

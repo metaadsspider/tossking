@@ -16,17 +16,19 @@ export default function History() {
   const deps = db.deposits.filter((d) => d.userId === user.id);
   const wds = db.withdrawals.filter((w) => w.userId === user.id);
 
-  const pendingCount = bets.filter((b) => b.win === null).length;
+  const pendingCount = bets.filter((b) => b.status === 'pending').length;
   const shown =
     filter === 'all'
       ? bets
       : filter === 'pending'
-      ? bets.filter((b) => b.win === null)
+      ? bets.filter((b) => b.status === 'pending')
       : filter === 'wins'
-      ? bets.filter((b) => b.win === true)
-      : bets.filter((b) => b.win === false);
+      ? bets.filter((b) => b.status === 'won')
+      : bets.filter((b) => b.status === 'lost');
+  // only settled bets count towards net result (pending = still in play, cancelled = refunded)
   const stats = bets.reduce(
     (a, b) => {
+      if (b.status !== 'won' && b.status !== 'lost') return a;
       a.staked += b.amount;
       a.returned += b.payout;
       a.wins += b.win ? 1 : 0;

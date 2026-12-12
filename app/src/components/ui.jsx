@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { useToast } from '../store/toast';
+import { fetchScreenshot } from '../store/db';
 
 /* ---------------- Icons (inline SVG, stroke style) ---------------- */
 
@@ -350,16 +351,18 @@ export function SectionTitle({ icon, children, right }) {
 }
 
 export function Logo({ size = 34, withText = true, textClass = '' }) {
+  // unique per instance: several logos can be on screen at once
+  const gid = 'lg' + useId().replace(/:/g, '');
   return (
     <span className="logo">
       <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
-        <circle cx="20" cy="20" r="18" fill="url(#lg1)" />
+        <circle cx="20" cy="20" r="18" fill={`url(#${gid})`} />
         <circle cx="20" cy="20" r="13" fill="none" stroke="rgba(122,82,0,.55)" strokeWidth="2.5" />
         <text x="20" y="26" fontSize="15" fontWeight="800" textAnchor="middle" fill="#7a5200" fontFamily="Sora, Arial">
           H
         </text>
         <defs>
-          <linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#ffe08a" />
             <stop offset="55%" stopColor="#f5b40a" />
             <stop offset="100%" stopColor="#c07f04" />
@@ -383,4 +386,39 @@ export function Die({ value, rolling = false, size = '' }) {
       ))}
     </div>
   );
+}
+
+/* Deposit screenshot: uses the inline image when present, otherwise loads it on demand */
+export function ProofImage({ deposit, className = '', style, onClick, alt = 'Payment proof' }) {
+  const [src, setSrc] = useState(deposit.screenshot || '');
+  const [state, setState] = useState(deposit.screenshot ? 'ok' : 'loading');
+
+  useEffect(() => {
+    let alive = true;
+    if (deposit.screenshot) {
+      setSrc(deposit.screenshot);
+      setState('ok');
+      return undefined;
+    }
+    setState('loading');
+    fetchScreenshot(deposit)
+      .then((v) => {
+        if (!alive) return;
+        setSrc(v);
+        setState(v ? 'ok' : 'none');
+      })
+      .catch(() => alive && setState('none'));
+    return () => {
+      alive = false;
+    };
+  }, [deposit.id, deposit.screenshot]);
+
+  if (state !== 'ok') {
+    return (
+      <span className={`term-ic ${className}`} style={style} title={state === 'loading' ? 'Loading…' : 'No screenshot'}>
+        {state === 'loading' ? <span className="spinner" /> : <Icon name="image" size={18} />}
+      </span>
+    );
+  }
+  return <img src={src} className={className} style={style} onClick={onClick} alt={alt} />;
 }

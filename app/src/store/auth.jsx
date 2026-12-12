@@ -17,7 +17,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   const user = useMemo(() => {
-    if (MODE === 'cloud') return db.users[0] || null;
+    // cloud: the server tells us who we are (`me`); never guess from the users list
+    if (MODE === 'cloud') return db.me || null;
     return db.users.find((u) => u.id === sessionId) || null;
   }, [db, sessionId]);
 

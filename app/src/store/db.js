@@ -157,6 +157,7 @@ function cloudEmpty() {
     adjustments: [],
     matches: [],
     settings: defaultSettings(),
+    me: null,
   };
 }
 
@@ -236,6 +237,7 @@ function applyState(state) {
     adjustments: state.adjustments || [],
     matches: state.matches || [],
     settings: { ...defaultSettings(), ...(state.settings || {}) },
+    me: state.me || null, // the logged-in account (owner is NOT part of `users`)
   };
   if (state.me) {
     const s = getSession();
@@ -315,10 +317,32 @@ export function setSession(s) {
 
 export async function serverLogout() {
   if (MODE !== 'cloud') return;
-  try { await callAPI('POST', '/api/logout'); } catch { /* session may already be gone */ }
+  // clear local state immediately so the UI logs out at once, then revoke server-side
+  const oldToken = token;
   setToken(null);
   db = cloudEmpty();
   notify();
+  if (!oldToken) return;
+  try {
+    await fetch(API_BASE + '/api/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + oldToken },
+      body: '{}',
+    });
+  } catch { /* session may already be gone / offline */ }
+}
+
+// Deposit screenshots are not part of the polled state (they are large);
+// fetch one on demand. Local mode already holds it in the deposit record.
+const shotCache = new Map();
+export async function fetchScreenshot(deposit) {
+  if (deposit.screenshot) return deposit.screenshot;
+  if (MODE !== 'cloud') return '';
+  if (shotCache.has(deposit.id)) return shotCache.get(deposit.id);
+  const r = await callAPI('GET', `/api/deposits/${encodeURIComponent(deposit.id)}/screenshot`);
+  const shot = r.screenshot || '';
+  if (shot) shotCache.set(deposit.id, shot);
+  return shot;
 }
 
 /* ================= auth ================= */
@@ -997,12 +1021,16 @@ export function getUserBets(dbx, userId) {
   return dbx.bets.filter((b) => b.userId === userId);
 }
 
+// Refunded (cancelled) and still-pending bets are not wins or losses yet,
+// so they are left out of the profit/loss figures.
 export function getUserStats(dbx, userId) {
-  const bets = dbx.bets.filter((b) => b.userId === userId);
-  const wins = bets.filter((b) => b.win).length;
+  const bets = dbx.bets.filter((b) => b.userId === userId && b.status !== 'cancelled');
+  const settled = bets.filter((b) => b.status === 'won' || b.status === 'lost');
+  const wins = settled.filter((b) => b.win).length;
   const staked = bets.reduce((s, b) => s + b.amount, 0);
-  const returned = bets.reduce((s, b) => s + b.payout, 0);
-  return { count: bets.length, wins, staked, returned, net: returned - staked };
+  const returned = settled.reduce((s, b) => s + b.payout, 0);
+  const settledStaked = settled.reduce((s, b) => s + b.amount, 0);
+  return { count: bets.length, settled: settled.length, wins, staked, returned, net: returned - settledStaked };
 }
 
 /* ================= seed (local/demo mode) ================= */

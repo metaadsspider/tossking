@@ -92,7 +92,7 @@ const safeUser = (r) =>
     createdAt: isoTS(r.created_at),
   };
 
-const rowDeposit = (r) =>
+const rowDeposit = (r, withShot = false) =>
   r && {
     id: r.id,
     userId: r.user_id,
@@ -100,7 +100,10 @@ const rowDeposit = (r) =>
     name: r.name,
     amount: r.amount,
     txnRef: r.txn_ref,
-    screenshot: r.screenshot || '',
+    // screenshots are large — the state poll only says whether one exists;
+    // the image itself is fetched on demand via GET /api/deposits/:id/screenshot
+    hasScreenshot: !!r.has_shot || !!r.screenshot,
+    screenshot: withShot ? r.screenshot || '' : '',
     status: r.status,
     coinsAdded: r.coins_added,
     note: r.note || '',
@@ -234,8 +237,9 @@ function on(method, pattern, handler, opts = {}) {
     method,
     parts: pattern.split('/').filter(Boolean),
     handler,
-    auth: !!opts.auth,
     owner: !!opts.owner,
+    // owner-only routes always require a valid session
+    auth: !!opts.auth || !!opts.owner,
   });
 }
 
@@ -330,9 +334,27 @@ on('POST', '/api/login', async ({ db, body }) => {
   const password = String(body.password || '');
   if (!uname || !password) return json({ error: 'Enter your User ID and password.' }, 400);
 
+  // brute-force protection: 8 wrong passwords -> 10 minute lock for that User ID
+  const att = await db.prepare(`SELECT fails, (locked_until IS NOT NULL AND locked_until > datetime('now')) AS locked FROM login_attempts WHERE username = ?`).bind(uname).first().catch(() => null);
+  if (att && att.locked) return json({ error: 'Too many failed attempts. Try again in a few minutes.' }, 429);
+
   const user = await db.prepare('SELECT * FROM users WHERE username = ?').bind(uname).first();
   if (!user) return json({ error: 'Account not found. Check your User ID.' }, 401);
-  if (!(await verifyPassword(password, user.password))) return json({ error: 'Incorrect password. Try again.' }, 401);
+  if (!(await verifyPassword(password, user.password))) {
+    await db
+      .prepare(
+        `INSERT INTO login_attempts (username, fails, locked_until) VALUES (?, 1, NULL)
+         ON CONFLICT(username) DO UPDATE SET
+           fails = CASE WHEN fails >= 7 THEN 0 ELSE fails + 1 END,
+           locked_until = CASE WHEN fails >= 7 THEN datetime('now', '+10 minutes') ELSE locked_until END`
+      )
+      .bind(uname)
+      .run()
+      .catch(() => {});
+    return json({ error: 'Incorrect password. Try again.' }, 401);
+  }
+  await db.prepare('DELETE FROM login_attempts WHERE username = ?').bind(uname).run().catch(() => {});
+  await db.prepare(`DELETE FROM sessions WHERE expires_at < datetime('now')`).run().catch(() => {});
   if (user.status !== 'active') return json({ error: 'Your account is suspended. Please contact the owner.' }, 403);
 
   const token = uid('S_') + uid('S_');
@@ -365,7 +387,7 @@ on('GET', '/api/state', async ({ db, user }) => {
     out.users = (users.results || []).map(safeUser);
     const bets = await db.prepare('SELECT * FROM bets ORDER BY created_at DESC LIMIT 500').all();
     out.bets = (bets.results || []).map(rowBet);
-    const deps = await db.prepare('SELECT * FROM deposits ORDER BY created_at DESC LIMIT 300').all();
+    const deps = await db.prepare("SELECT id, user_id, username, name, amount, txn_ref, status, coins_added, note, created_at, processed_at, (screenshot != '') AS has_shot FROM deposits ORDER BY created_at DESC LIMIT 300").all();
     out.deposits = (deps.results || []).map(rowDeposit);
     const wds = await db.prepare('SELECT * FROM withdrawals ORDER BY created_at DESC LIMIT 300').all();
     out.withdrawals = (wds.results || []).map(rowWithdrawal);
@@ -376,7 +398,7 @@ on('GET', '/api/state', async ({ db, user }) => {
     out.users = [me];
     const bets = await db.prepare('SELECT * FROM bets WHERE user_id = ? ORDER BY created_at DESC LIMIT 300').bind(user.id).all();
     out.bets = (bets.results || []).map(rowBet);
-    const deps = await db.prepare('SELECT * FROM deposits WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(user.id).all();
+    const deps = await db.prepare("SELECT id, user_id, username, name, amount, txn_ref, status, coins_added, note, created_at, processed_at, (screenshot != '') AS has_shot FROM deposits WHERE user_id = ? ORDER BY created_at DESC LIMIT 100").bind(user.id).all();
     out.deposits = (deps.results || []).map(rowDeposit);
     const wds = await db.prepare('SELECT * FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(user.id).all();
     out.withdrawals = (wds.results || []).map(rowWithdrawal);
@@ -497,12 +519,21 @@ on('POST', '/api/deposits', async ({ db, user, body }) => {
   return json({ deposit: rowDeposit(row) });
 }, { auth: true });
 
+// Screenshot on demand: the owner can view any, a player only their own.
+on('GET', '/api/deposits/:id/screenshot', async ({ db, user, params }) => {
+  const row = await db.prepare('SELECT user_id, screenshot FROM deposits WHERE id = ?').bind(params.id).first();
+  if (!row || (user.role !== 'owner' && row.user_id !== user.id)) return json({ error: 'Not found' }, 404);
+  return json({ screenshot: row.screenshot || '' });
+}, { auth: true });
+
 async function depositStatusUpdate(db, id, status, extra) {
-  const stmts = [
-    db.prepare(`UPDATE deposits SET status = ?, processed_at = datetime('now')${extra.setClause ? ', ' + extra.setClause : ''} WHERE id = ? AND status = 'pending'`).bind(status, ...(extra.binds || []), id),
-  ];
-  const res = await db.batch(stmts);
-  return res[0].meta.changes === 1;
+  const res = await db
+    .prepare(
+      `UPDATE deposits SET status = ?, processed_at = datetime('now')${extra.setClause ? ', ' + extra.setClause : ''} WHERE id = ? AND status = 'pending'`
+    )
+    .bind(status, ...(extra.binds || []), id)
+    .run();
+  return res.meta.changes === 1;
 }
 
 on('POST', '/api/deposits/:id/approve', async ({ db, params, body }) => {
@@ -510,9 +541,16 @@ on('POST', '/api/deposits/:id/approve', async ({ db, params, body }) => {
   if (!dep) return json({ error: 'Request not found or already processed' }, 400);
   const amt = Math.floor(Number(body.coins));
   if (!amt || amt <= 0) return json({ error: 'Enter how many coins to credit' }, 400);
-  await credit(db, dep.user_id, amt);
-  const done = await depositStatusUpdate(db, params.id, 'approved', { setClause: 'coins_added = ?', binds: [amt] });
-  if (!done) return json({ error: 'Request not found or already processed' }, 400);
+  // atomic: credit only while the deposit is still pending, then flip its status
+  const res = await db.batch([
+    db
+      .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM deposits WHERE id = ?) = 'pending'`)
+      .bind(amt, dep.user_id, params.id),
+    db
+      .prepare(`UPDATE deposits SET status = 'approved', coins_added = ?, processed_at = datetime('now') WHERE id = ? AND status = 'pending'`)
+      .bind(amt, params.id),
+  ]);
+  if (res[1].meta.changes !== 1) return json({ error: 'Request not found or already processed' }, 400);
   const bal = await getBalance(db, dep.user_id);
   return json({ ok: true, newBalance: bal ? bal.balance : null });
 }, { owner: true });
@@ -585,20 +623,35 @@ on('POST', '/api/withdrawals/:id/approve', async ({ db, params }) => {
 on('POST', '/api/withdrawals/:id/reject', async ({ db, params, body }) => {
   const wd = await db.prepare("SELECT * FROM withdrawals WHERE id = ? AND status = 'pending'").bind(params.id).first();
   if (!wd) return json({ error: 'Request not found or already processed' }, 400);
-  await credit(db, wd.user_id, wd.amount); // refund held coins
-  const r = await db
-    .prepare(`UPDATE withdrawals SET status = 'rejected', processed_at = datetime('now'), note = ? WHERE id = ? AND status = 'pending'`)
-    .bind(String(body.note || '').trim(), params.id)
-    .run();
-  if (r.meta.changes === 0) return json({ error: 'Request not found or already processed' }, 400);
+  // atomic: refund only while still pending, then mark rejected
+  const res = await db.batch([
+    db
+      .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM withdrawals WHERE id = ?) = 'pending'`)
+      .bind(wd.amount, wd.user_id, params.id),
+    db
+      .prepare(`UPDATE withdrawals SET status = 'rejected', processed_at = datetime('now'), note = ? WHERE id = ? AND status = 'pending'`)
+      .bind(String(body.note || '').trim(), params.id),
+  ]);
+  if (res[1].meta.changes !== 1) return json({ error: 'Request not found or already processed' }, 400);
   return json({ ok: true });
 }, { owner: true });
 
 /* ---- instant games (coin toss / dice) ---- */
 
+// mult(rate) must match GAMES[...].mult in app/src/store/db.js
 const INSTANT_GAMES = {
-  toss: { name: 'Coin Toss', options: ['heads', 'tails'], labels: { heads: 'HEADS', tails: 'TAILS' } },
-  dice: { name: 'Lucky Dice', options: ['1', '2', '3', '4', '5', '6'], labels: null },
+  toss: {
+    name: 'Coin Toss',
+    options: ['heads', 'tails'],
+    labels: { heads: 'HEADS', tails: 'TAILS' },
+    mult: (rate) => 1 + rate / 100,
+  },
+  dice: {
+    name: 'Lucky Dice',
+    options: ['1', '2', '3', '4', '5', '6'],
+    labels: null,
+    mult: (rate) => 6 * (rate / 100),
+  },
 };
 
 on('POST', '/api/bets', async ({ db, user, body }) => {
@@ -620,26 +673,29 @@ on('POST', '/api/bets', async ({ db, user, body }) => {
   if (!ok) return json({ error: `Not enough coins — deposit first to keep playing.` }, 400);
 
   const outcome = game.options[secureRandomInt(game.options.length)];
-  const mult = 1 + settings.payoutRate / 100;
+  const mult = game.mult(settings.payoutRate);
   const win = outcome === choice;
   const payout = win ? Math.round(amt * mult) : 0;
-  if (payout > 0) await credit(db, user.id, payout);
 
-  const bal = await getBalance(db, user.id);
+  // credit + bet record in ONE atomic batch so a failure can never lose a payout
   const id = uid('B_');
-  await db
-    .prepare(
-      `INSERT INTO bets (id, user_id, username, game, game_name, choice, choice_label, result, result_label, amount, payout, win, status, balance_after, settled_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
-    )
-    .bind(
-      id, user.id, user.username, gameId, game.name, choice,
-      game.labels ? game.labels[choice] : choice,
-      outcome,
-      game.labels ? game.labels[outcome] : outcome,
-      amt, payout, win ? 1 : 0, win ? 'won' : 'lost', bal ? bal.balance : 0
-    )
-    .run();
+  const stmts = [];
+  if (payout > 0) stmts.push(db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').bind(payout, user.id));
+  stmts.push(
+    db
+      .prepare(
+        `INSERT INTO bets (id, user_id, username, game, game_name, choice, choice_label, result, result_label, amount, payout, win, status, balance_after, settled_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT balance FROM users WHERE id = ?), datetime('now'))`
+      )
+      .bind(
+        id, user.id, user.username, gameId, game.name, choice,
+        game.labels ? game.labels[choice] : choice,
+        outcome,
+        game.labels ? game.labels[outcome] : outcome,
+        amt, payout, win ? 1 : 0, win ? 'won' : 'lost', user.id
+      )
+  );
+  await db.batch(stmts);
   const row = await db.prepare('SELECT * FROM bets WHERE id = ?').bind(id).first();
   return json({ bet: rowBet(row) });
 }, { auth: true });
@@ -688,6 +744,21 @@ on('POST', '/api/matches/:id/bet', async ({ db, user, params, body }) => {
     )
     .bind(id, user.id, user.username, gameName, params.id, pick, pick.toUpperCase(), amt, user.id)
     .run();
+
+  // the owner may have settled/cancelled the match between our check and the insert;
+  // if so, refund this stake atomically (only if it is still pending)
+  const still = await db.prepare('SELECT status FROM matches WHERE id = ?').bind(params.id).first();
+  if (!still || still.status !== 'upcoming') {
+    await db.batch([
+      db
+        .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM bets WHERE id = ?) = 'pending'`)
+        .bind(amt, user.id, id),
+      db
+        .prepare(`UPDATE bets SET status = 'cancelled', result = 'cancelled', result_label = 'REFUNDED', settled_at = datetime('now') WHERE id = ? AND status = 'pending'`)
+        .bind(id),
+    ]);
+    return json({ error: 'This match is no longer open for bets — your stake was refunded' }, 400);
+  }
   const row = await db.prepare('SELECT * FROM bets WHERE id = ?').bind(id).first();
   return json({ bet: rowBet(row) });
 }, { auth: true });
@@ -698,56 +769,75 @@ on('POST', '/api/matches/:id/result', async ({ db, params, body }) => {
   const result = String(body.result || '');
   if (!['heads', 'tails'].includes(result)) return json({ error: 'Result must be heads or tails' }, 400);
 
-  const match = await db.prepare("SELECT * FROM matches WHERE id = ? AND status = 'upcoming'").bind(params.id).first();
-  if (!match) return json({ error: 'Match not found or already settled' }, 400);
+  // close the match first (guarded) so nobody can settle twice or add late bets
+  const closed = await db
+    .prepare(`UPDATE matches SET status = 'finished', result = ?, settled_at = datetime('now') WHERE id = ? AND status = 'upcoming'`)
+    .bind(result, params.id)
+    .run();
+  if (closed.meta.changes !== 1) return json({ error: 'Match not found or already settled' }, 400);
 
   const settings = await loadSettings(db);
   const mult = 1 + settings.payoutRate / 100;
   const pend = await db.prepare("SELECT * FROM bets WHERE match_id = ? AND status = 'pending'").bind(params.id).all();
   const bets = pend.results || [];
 
-  const stmts = [
-    db.prepare(`UPDATE matches SET status = 'finished', result = ?, settled_at = datetime('now') WHERE id = ?`).bind(result, params.id),
-  ];
+  const stmts = [];
   let winners = 0;
   for (const b of bets) {
     const won = b.choice === result;
     const payout = won ? Math.round(b.amount * mult) : 0;
+    if (won) {
+      winners++;
+      // credit only while this bet is still pending (idempotent), then settle it
+      stmts.push(
+        db
+          .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM bets WHERE id = ?) = 'pending'`)
+          .bind(payout, b.user_id, b.id)
+      );
+    }
     stmts.push(
       db
         .prepare(
-          `UPDATE bets SET status = ?, win = ?, payout = ?, result = ?, result_label = ?, settled_at = datetime('now') WHERE id = ?`
+          `UPDATE bets SET status = ?, win = ?, payout = ?, result = ?, result_label = ?, settled_at = datetime('now'),
+             balance_after = (SELECT balance FROM users WHERE id = ?)
+           WHERE id = ? AND status = 'pending'`
         )
-        .bind(won ? 'won' : 'lost', won ? 1 : 0, payout, result, result.toUpperCase(), b.id)
+        .bind(won ? 'won' : 'lost', won ? 1 : 0, payout, result, result.toUpperCase(), b.user_id, b.id)
     );
-    if (won) {
-      winners++;
-      stmts.push(db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').bind(payout, b.user_id));
-    }
   }
-  await db.batch(stmts);
+  // D1 batches are transactional; chunk to stay well inside statement limits
+  for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
   return json({ ok: true, settled: bets.length, winners });
 }, { owner: true });
 
 // Cancel an upcoming match -> every pending stake is refunded automatically.
 on('POST', '/api/matches/:id/cancel', async ({ db, params }) => {
-  const match = await db.prepare("SELECT * FROM matches WHERE id = ? AND status = 'upcoming'").bind(params.id).first();
-  if (!match) return json({ error: 'Match not found or already settled' }, 400);
+  const closed = await db
+    .prepare(`UPDATE matches SET status = 'cancelled', settled_at = datetime('now') WHERE id = ? AND status = 'upcoming'`)
+    .bind(params.id)
+    .run();
+  if (closed.meta.changes !== 1) return json({ error: 'Match not found or already settled' }, 400);
 
   const pend = await db.prepare("SELECT * FROM bets WHERE match_id = ? AND status = 'pending'").bind(params.id).all();
   const bets = pend.results || [];
-  const stmts = [
-    db.prepare(`UPDATE matches SET status = 'cancelled', settled_at = datetime('now') WHERE id = ?`).bind(params.id),
-  ];
+  const stmts = [];
   for (const b of bets) {
     stmts.push(
       db
-        .prepare(`UPDATE bets SET status = 'cancelled', result = 'cancelled', result_label = 'REFUNDED', settled_at = datetime('now') WHERE id = ?`)
-        .bind(b.id)
+        .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM bets WHERE id = ?) = 'pending'`)
+        .bind(b.amount, b.user_id, b.id)
     );
-    stmts.push(db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').bind(b.amount, b.user_id));
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE bets SET status = 'cancelled', result = 'cancelled', result_label = 'REFUNDED', settled_at = datetime('now'),
+             balance_after = (SELECT balance FROM users WHERE id = ?)
+           WHERE id = ? AND status = 'pending'`
+        )
+        .bind(b.user_id, b.id)
+    );
   }
-  await db.batch(stmts);
+  for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
   return json({ ok: true, refunded: bets.length });
 }, { owner: true });
 

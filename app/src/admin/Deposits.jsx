@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useDB, fmtCoins, fmtDateTime, approveDeposit, rejectDeposit } from '../store/db';
 import { useToast } from '../store/toast';
-import { Icon, Modal, EmptyState, StatusBadge, SectionTitle } from '../components/ui';
+import { Icon, Modal, EmptyState, StatusBadge, SectionTitle, ProofImage } from '../components/ui';
 
 export default function Deposits() {
   const db = useDB();
@@ -20,8 +20,13 @@ export default function Deposits() {
     setCoins(String(d.amount));
   };
 
+  const [busy, setBusy] = useState(false);
+
   const doApprove = async () => {
+    if (busy) return;
+    setBusy(true);
     const res = await approveDeposit(view.id, Number(coins));
+    setBusy(false);
     if (res.error) {
       toast.error(res.error);
       return;
@@ -31,7 +36,10 @@ export default function Deposits() {
   };
 
   const doReject = async () => {
+    if (busy) return;
+    setBusy(true);
     const res = await rejectDeposit(rejecting.id, reason);
+    setBusy(false);
     if (res.error) {
       toast.error(res.error);
       return;
@@ -58,7 +66,7 @@ export default function Deposits() {
         <div className="rows">
           {pending.map((d) => (
             <div className="row-card" key={d.id}>
-              <img src={d.screenshot} className="screenshot-thumb" onClick={() => openReview(d)} alt="proof" title="Click to review full screenshot" />
+              <ProofImage deposit={d} className="screenshot-thumb" onClick={() => openReview(d)} alt="proof" />
               <div className="row-main">
                 <div className="row-title">
                   @{d.username} <span className="text-muted2">({d.name})</span>
@@ -141,7 +149,7 @@ export default function Deposits() {
                 <div className="tbl-sub">UTR {view.txnRef}</div>
               </div>
             </div>
-            <img src={view.screenshot} alt="Payment proof" style={{ width: '100%', borderRadius: 12, border: '1px solid var(--line)' }} />
+            <ProofImage deposit={view} alt="Payment proof" style={{ width: '100%', borderRadius: 12, border: '1px solid var(--line)' }} />
             <div className="note-box gold mt12">
               <Icon name="alert" size={15} />
               <span>
@@ -156,7 +164,7 @@ export default function Deposits() {
             </div>
             <div className="modal-foot" style={{ padding: '8px 0 4px' }}>
               <button className="btn btn-ghost" onClick={() => setView(null)}>Close</button>
-              <button className="btn btn-green" onClick={doApprove}>
+              <button className="btn btn-green" onClick={doApprove} disabled={busy}>
                 <Icon name="check" size={15} /> Approve &amp; credit {coins ? fmtCoins(coins) : ''} coins
               </button>
             </div>
@@ -180,7 +188,7 @@ export default function Deposits() {
             </div>
             <div className="modal-foot" style={{ padding: 0 }}>
               <button className="btn btn-ghost" onClick={() => setRejecting(null)}>Cancel</button>
-              <button className="btn btn-red" onClick={doReject}>
+              <button className="btn btn-red" onClick={doReject} disabled={busy}>
                 <Icon name="x" size={15} /> Reject deposit
               </button>
             </div>

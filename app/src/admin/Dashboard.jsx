@@ -13,8 +13,10 @@ export default function Dashboard() {
   const pendWd = db.withdrawals.filter((w) => w.status === 'pending');
   const totalDepositCoins = db.deposits.filter((d) => d.status === 'approved').reduce((s, d) => s + d.coinsAdded, 0);
   const totalWithdrawn = db.withdrawals.filter((w) => w.status === 'approved').reduce((s, w) => s + w.amount, 0);
-  const totalStakes = db.bets.reduce((s, b) => s + b.amount, 0);
-  const totalPaid = db.bets.reduce((s, b) => s + b.payout, 0);
+  // house P/L only counts settled bets (pending stakes are not profit yet; refunds are not losses)
+  const settledBets = db.bets.filter((b) => b.status === 'won' || b.status === 'lost');
+  const totalStakes = settledBets.reduce((s, b) => s + b.amount, 0);
+  const totalPaid = settledBets.reduce((s, b) => s + b.payout, 0);
   const houseProfit = totalStakes - totalPaid;
   const recentBets = db.bets.slice(0, 6);
   const recentAdj = db.adjustments.slice(0, 5);

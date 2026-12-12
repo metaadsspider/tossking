@@ -13,9 +13,9 @@ export default function Bets() {
     () =>
       db.bets.filter((b) => {
         if (outcome !== 'all') {
-          if (outcome === 'pending' && b.win !== null) return false;
-          if (outcome === 'wins' && b.win !== true) return false;
-          if (outcome === 'losses' && b.win !== false) return false;
+          if (outcome === 'pending' && b.status !== 'pending') return false;
+          if (outcome === 'wins' && b.status !== 'won') return false;
+          if (outcome === 'losses' && b.status !== 'lost') return false;
         }
         if (game !== 'all' && b.game !== game) return false;
         if (q && !b.username.toLowerCase().includes(q.toLowerCase())) return false;
@@ -26,10 +26,11 @@ export default function Bets() {
 
   const totals = filtered.reduce(
     (a, b) => {
+      a.pending += b.status === 'pending' ? 1 : 0;
+      if (b.status !== 'won' && b.status !== 'lost') return a; // margin = settled bets only
       a.staked += b.amount;
       a.paid += b.payout;
       a.wins += b.win ? 1 : 0;
-      a.pending += b.win === null ? 1 : 0;
       return a;
     },
     { staked: 0, paid: 0, wins: 0, pending: 0 }
@@ -51,7 +52,7 @@ export default function Bets() {
         </div>
         <div className="stat stat-blue">
           <div className="stat-v">{fmtCoins(totals.staked)}</div>
-          <div className="stat-l">Total staked</div>
+          <div className="stat-l">Settled stakes</div>
         </div>
         <div className="stat stat-green">
           <div className="stat-v">{fmtCoins(totals.paid)}</div>

@@ -79,7 +79,8 @@ npm run db:init
 
 This runs `schema.sql` against your remote D1 database (users, wallets,
 deposits, withdrawals, bets, matches, settings tables + default settings).
-Safe to re-run.
+Safe to re-run — **re-run it after updating the code** so any new tables
+(e.g. `login_attempts`) are created on an existing database.
 
 **2.4 Set the owner bootstrap secret**
 
@@ -208,7 +209,7 @@ npm run dev           # http://localhost:3000
 cd server
 npm install
 npm run db:init:local                       # create tables in the local DB
-npx wrangler secret put BOOTSTRAP_SECRET --local   # any value for local testing
+echo 'BOOTSTRAP_SECRET=local-test-secret' > .dev.vars   # local-only secret (git-ignored)
 npm run dev                                 # API on http://localhost:8787
 
 # terminal 2 — frontend talking to it:
