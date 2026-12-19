@@ -13,14 +13,18 @@ export default function Withdraw() {
   const u = db.users.find((x) => x.id === user.id) || user;
   const myWds = db.withdrawals.filter((w) => w.userId === user.id);
 
+  // pre-fill from the previous request: the payout account is locked to one account anyway
+  const last = myWds[0];
   const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState('upi');
-  const [accountName, setAccountName] = useState('');
-  const [upiId, setUpiId] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [ifsc, setIfsc] = useState('');
-  const [bankName, setBankName] = useState('');
+  const [method, setMethod] = useState(last?.method || 'upi');
+  const [accountName, setAccountName] = useState(last?.accountName || '');
+  const [upiId, setUpiId] = useState(last?.upiId || '');
+  const [accountNumber, setAccountNumber] = useState(last?.accountNumber || '');
+  const [ifsc, setIfsc] = useState(last?.ifsc || '');
+  const [bankName, setBankName] = useState(last?.bankName || '');
+  const [wdPass, setWdPass] = useState('');
   const [busy, setBusy] = useState(false);
+  const hasPending = myWds.some((w) => w.status === 'pending');
 
   const amt = Math.floor(Number(amount) || 0);
   const heldTotal = myWds.filter((w) => w.status === 'pending').reduce((t, w) => t + w.amount, 0);
@@ -39,8 +43,16 @@ export default function Withdraw() {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (hasPending) {
+      toast.error('You already have a withdrawal waiting for the owner. Wait until it is approved or rejected.');
+      return;
+    }
     if (amountError) {
       toast.error(amountError);
+      return;
+    }
+    if (!wdPass) {
+      toast.error('Enter your withdrawal password');
       return;
     }
     setBusy(true);
@@ -52,8 +64,10 @@ export default function Withdraw() {
       accountNumber,
       ifsc,
       bankName,
+      withdrawPassword: wdPass,
     });
     setBusy(false);
+    setWdPass('');
     if (res.error) {
       toast.error(res.error);
       return;
@@ -67,10 +81,28 @@ export default function Withdraw() {
       <div className="note-box">
         <Icon name="info" size={16} />
         <span>
-          Withdrawals are paid manually by the owner to <b>your own</b> UPI or bank account at 1 coin = ₹1.
-          Details must match the account holder, or the request will be rejected and coins refunded.
+          Withdrawals are paid manually by the owner at 1 coin = ₹1 — <b>only to the same account you deposited
+          from</b>, in your own name. No third-party accounts, no shared accounts.
         </span>
       </div>
+
+      {u.payoutAccount && (
+        <div className="note-box gold mt12">
+          <Icon name="lock" size={15} />
+          <span>
+            Your payout account is locked to <b>{u.payoutAccount}</b>. To change it, contact the owner.
+          </span>
+        </div>
+      )}
+      {hasPending && (
+        <div className="note-box red mt12">
+          <Icon name="clock" size={15} />
+          <span>
+            <b>You have a withdrawal waiting for the owner.</b> You can request another one only after it is
+            approved or rejected.
+          </span>
+        </div>
+      )}
 
       <div className="card mt16">
         <div className="card-t">
@@ -145,6 +177,19 @@ export default function Withdraw() {
             </>
           )}
 
+          <div className="field">
+            <label className="label">Withdrawal password</label>
+            <input
+              className="input"
+              type="password"
+              placeholder="The withdrawal password you created (not your login password)"
+              value={wdPass}
+              onChange={(e) => setWdPass(e.target.value)}
+              autoComplete="off"
+            />
+            <div className="field-hint">Forgot it? Ask the owner to reset it. 5 wrong tries lock withdrawals for 30 minutes.</div>
+          </div>
+
           {amt > 0 && !amountError && (
             <div className="note-box green">
               <Icon name="check" size={15} />
@@ -154,7 +199,7 @@ export default function Withdraw() {
             </div>
           )}
 
-          <button className="btn btn-gold btn-block btn-lg mt12" disabled={busy || !amt || !!amountError}>
+          <button className="btn btn-gold btn-block btn-lg mt12" disabled={busy || !amt || !!amountError || hasPending}>
             {busy ? <span className="spinner" /> : <Icon name="send" size={16} />}
             Request withdrawal
           </button>

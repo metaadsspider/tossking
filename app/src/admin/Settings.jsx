@@ -31,6 +31,8 @@ export default function Settings() {
       minBet: Math.max(1, Math.floor(Number(form.minBet) || 1)),
       maxBet: Math.max(1, Math.floor(Number(form.maxBet) || 1)),
       payoutRate: Math.min(100, Math.max(50, Math.floor(Number(form.payoutRate) || 95))),
+      blockedCountries: String(form.blockedCountries || '').trim(),
+      allowedCountries: String(form.allowedCountries || '').trim(),
     };
     if (patch.minBet > patch.maxBet) {
       toast.error('Minimum bet cannot be higher than the maximum bet');
@@ -121,6 +123,31 @@ export default function Settings() {
               <div className="field-hint">
                 95% → Coin Toss pays 1.95× stake, Lucky Dice pays 5.70×. The house keeps {100 - (Math.floor(Number(form.payoutRate) || 95))}%.
               </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-t">
+            <Icon name="shield" size={16} /> Country rule
+          </div>
+          <div className="note-box mb12">
+            <Icon name="info" size={15} />
+            <span>
+              Players are checked on login, bets, deposits and withdrawals using Cloudflare's country lookup
+              (cloud mode). The owner is never blocked. Use 2-letter codes separated by commas (e.g. <b>US, GB, PK</b>).
+            </span>
+          </div>
+          <div className="grid2">
+            <div className="field">
+              <label className="label">Blocked countries</label>
+              <input className="input" placeholder="e.g. US, GB" value={form.blockedCountries || ''} onChange={set('blockedCountries')} />
+              <div className="field-hint">Players from these countries cannot log in or play.</div>
+            </div>
+            <div className="field">
+              <label className="label">Allowed countries only (optional)</label>
+              <input className="input" placeholder="leave empty = all except blocked" value={form.allowedCountries || ''} onChange={set('allowedCountries')} />
+              <div className="field-hint">If filled, ONLY these countries can use the platform.</div>
             </div>
           </div>
         </div>

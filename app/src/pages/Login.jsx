@@ -5,8 +5,6 @@ import { useAuth } from '../store/auth';
 import { useToast } from '../store/toast';
 import { Icon, Logo } from '../components/ui';
 
-const API_BASE = MODE === 'cloud' ? String(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '') : '';
-
 export default function Login() {
   const db = useDB();
   const { loginAs, user } = useAuth();
@@ -19,14 +17,6 @@ export default function Login() {
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-
-  // first-time owner setup (cloud mode only)
-  const [setupOpen, setSetupOpen] = useState(false);
-  const [setupSecret, setSetupSecret] = useState('');
-  const [setupUser, setSetupUser] = useState('');
-  const [setupPass, setSetupPass] = useState('');
-  const [setupBusy, setSetupBusy] = useState(false);
-  const [setupDone, setSetupDone] = useState('');
 
   const siteName = db.settings.siteName;
   const activeUsers = useMemo(() => db.users.filter((u) => u.role === 'user').length, [db]);
@@ -57,29 +47,6 @@ export default function Login() {
     loginAs(res.user.id);
     toast.success(`Welcome back, ${res.user.name}`);
     navigate(res.user.role === 'owner' ? '/admin' : '/play', { replace: true });
-  };
-
-  const doSetup = async (e) => {
-    e.preventDefault();
-    setSetupBusy(true);
-    try {
-      const res = await fetch(API_BASE + '/api/bootstrap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret: setupSecret.trim(), username: setupUser.trim().toLowerCase(), password: setupPass }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.error || 'Setup failed');
-      } else {
-        setSetupDone(data.username);
-        setSetupOpen(false);
-        toast.success(`Owner account @${data.username} created — login now`);
-      }
-    } catch {
-      toast.error('Could not reach the API — check VITE_API_URL');
-    }
-    setSetupBusy(false);
   };
 
   return (
@@ -175,65 +142,7 @@ export default function Login() {
               verified, and must change the password on first login.
             </div>
           </details>
-        ) : (
-          <>
-            {setupDone && (
-              <div className="note-box green mt12">
-                <Icon name="check" size={15} />
-                <span>
-                  Owner account <b>@{setupDone}</b> created. Login with it above — you can then create player
-                  accounts from the owner panel.
-                </span>
-              </div>
-            )}
-            <details className="demo-creds" open={setupOpen}>
-              <summary onClick={(e) => { e.preventDefault(); setSetupOpen((s) => !s); }}>
-                First-time owner setup (create the owner account)
-              </summary>
-              <form onSubmit={doSetup}>
-                <div className="field">
-                  <label className="label">Setup secret (BOOTSTRAP_SECRET)</label>
-                  <input
-                    className="input"
-                    type="password"
-                    placeholder="The secret you set with: wrangler secret put BOOTSTRAP_SECRET"
-                    value={setupSecret}
-                    onChange={(e) => setSetupSecret(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label className="label">Owner User ID</label>
-                  <input
-                    className="input"
-                    placeholder="e.g. admin"
-                    value={setupUser}
-                    onChange={(e) => setSetupUser(e.target.value)}
-                    autoCapitalize="none"
-                  />
-                </div>
-                <div className="field">
-                  <label className="label">Owner password (min 8 characters)</label>
-                  <input
-                    className="input"
-                    type="password"
-                    placeholder="Choose a strong password"
-                    value={setupPass}
-                    onChange={(e) => setSetupPass(e.target.value)}
-                    autoComplete="new-password"
-                  />
-                </div>
-                <button className="btn btn-gold btn-block" disabled={setupBusy}>
-                  {setupBusy ? <span className="spinner" /> : <Icon name="key" size={14} />}
-                  Create owner account
-                </button>
-                <div style={{ marginTop: 8, fontSize: 11, color: 'var(--faint)' }}>
-                  This works only once, only while no owner exists, and only with the secret configured on the
-                  Cloudflare Worker. Players are created by the owner from the panel afterwards.
-                </div>
-              </form>
-            </details>
-          </>
-        )}
+        ) : null}
 
         <div className="login-foot mt16">
           New player? Deposits are opened by the owner — <Link to="/terms">read how it works</Link>

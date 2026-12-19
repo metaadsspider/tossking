@@ -3,6 +3,8 @@ import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './store/auth';
 import Login from './pages/Login';
 import Terms from './pages/Terms';
+import Welcome from './pages/Welcome';
+import { needsSetup } from './store/db';
 import UserLayout from './user/UserLayout';
 import Play from './user/Play';
 import Matches from './user/Matches';
@@ -43,6 +45,8 @@ function RequireUser({ children }) {
   const loc = useLocation();
   if (!user) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
   if (isAdmin) return <Navigate to="/admin" replace />;
+  // first login / rules changed: finish account setup before anything else
+  if (needsSetup(user)) return <Navigate to="/welcome" replace />;
   return children;
 }
 
@@ -61,6 +65,7 @@ export default function App() {
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/login" element={<Login />} />
         <Route path="/terms" element={<Terms />} />
+        <Route path="/welcome" element={<Welcome />} />
 
         {/* user panel */}
         <Route path="/play" element={<RequireUser><UserLayout /></RequireUser>}>

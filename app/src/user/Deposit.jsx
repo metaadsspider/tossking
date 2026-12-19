@@ -43,6 +43,7 @@ export default function Deposit() {
 
   const [amount, setAmount] = useState('');
   const [txnRef, setTxnRef] = useState('');
+  const [payerAccount, setPayerAccount] = useState('');
   const [shot, setShot] = useState(null);
   const [busy, setBusy] = useState(false);
   const [viewShot, setViewShot] = useState(null);
@@ -70,7 +71,7 @@ export default function Deposit() {
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
-    const res = await requestDeposit(user.id, { amount: Number(amount), txnRef, screenshot: shot });
+    const res = await requestDeposit(user.id, { amount: Number(amount), txnRef, screenshot: shot, payerAccount });
     setBusy(false);
     if (res.error) {
       toast.error(res.error);
@@ -79,6 +80,7 @@ export default function Deposit() {
     toast.success('Deposit request sent — the owner will verify and credit your coins');
     setAmount('');
     setTxnRef('');
+    setPayerAccount('');
     setShot(null);
   };
 
@@ -91,6 +93,15 @@ export default function Deposit() {
         <span>
           <b>How deposits work:</b> pay to the owner's UPI below, then submit the amount, UTR and payment
           screenshot here. After the owner verifies, coins are added to your wallet. 1 coin = ₹1.
+        </span>
+      </div>
+
+      <div className="note-box red mt12">
+        <Icon name="alert" size={15} />
+        <span>
+          <b>Strict rules:</b> pay only from <b>your own</b> UPI / bank account (no third-party payments), use the
+          same account for withdrawals, never share an account between IDs, and upload only <b>real, unedited</b>{' '}
+          screenshots. Fake proof = <b>permanent ban</b>.
         </span>
       </div>
 
@@ -161,6 +172,18 @@ export default function Deposit() {
               value={txnRef}
               onChange={(e) => setTxnRef(e.target.value)}
             />
+          </div>
+
+          <div className="field">
+            <label className="label">Your UPI ID / account you PAID FROM</label>
+            <input
+              className="input"
+              placeholder="yourname@upi — must be your own account"
+              value={payerAccount}
+              onChange={(e) => setPayerAccount(e.target.value)}
+              autoCapitalize="none"
+            />
+            <div className="field-hint">Withdrawals will be paid back to this same account.</div>
           </div>
 
           <div className="field">

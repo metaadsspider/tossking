@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useDB } from '../store/db';
 import { Icon, Logo } from '../components/ui';
+import { RulesList } from '../components/Rules';
 
 const SECTIONS = [
   {
@@ -179,6 +180,15 @@ export default function Terms() {
             accept full legal responsibility for your own compliance.
           </span>
         </div>
+
+        <section>
+          <h2>
+            <span className="n">★</span>
+            Strict Platform Rules (zero tolerance)
+          </h2>
+          <p>These rules apply to every player. Breaking any of them means your ID is banned.</p>
+          <RulesList settings={db.settings} />
+        </section>
 
         {SECTIONS.map((s) => (
           <section key={s.t}>

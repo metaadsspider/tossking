@@ -116,6 +116,51 @@ CREATE TABLE IF NOT EXISTS adjustments (
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- ------------------------------------------------------------
+-- Account security (separate table so `npm run db:init` stays re-runnable)
+--   withdraw_pass : PBKDF2 record of the player's WITHDRAWAL password
+--   rules_version : last version of the platform rules the player accepted
+--   payout_key    : the single payout account (UPI / bank) locked to this player
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_security (
+  user_id           TEXT PRIMARY KEY,
+  withdraw_pass     TEXT NOT NULL DEFAULT '',
+  rules_version     INTEGER NOT NULL DEFAULT 0,
+  rules_accepted_at TEXT,
+  rules_country     TEXT NOT NULL DEFAULT '',
+  wd_fails          INTEGER NOT NULL DEFAULT 0,
+  wd_locked_until   TEXT,
+  payout_key        TEXT NOT NULL DEFAULT '',
+  payout_label      TEXT NOT NULL DEFAULT ''
+);
+-- one payout account can belong to only ONE player (no account sharing)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sec_payout ON user_security(payout_key) WHERE payout_key != '';
+
+-- The account the player says they PAID FROM (owner compares it with the payout account)
+CREATE TABLE IF NOT EXISTS deposit_extra (
+  deposit_id    TEXT PRIMARY KEY,
+  payer_account TEXT NOT NULL DEFAULT ''
+);
+
+-- Generic fixed-window rate limiter (per IP / per user / per action)
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key      TEXT PRIMARY KEY,
+  count    INTEGER NOT NULL DEFAULT 0,
+  reset_at INTEGER NOT NULL
+);
+
+-- Security audit trail (logins, resets, approvals, bans, settings changes)
+CREATE TABLE IF NOT EXISTS audit_log (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  at     TEXT NOT NULL DEFAULT (datetime('now')),
+  actor  TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  ip     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
+
 -- Platform settings as key/value (see defaults below).
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
@@ -133,4 +178,6 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
   ('maxWithdraw', '50000'),
   ('minBet',      '10'),
   ('maxBet',      '5000'),
-  ('payoutRate',  '95');
+  ('payoutRate',  '95'),
+  ('blockedCountries', ''),
+  ('allowedCountries', '');

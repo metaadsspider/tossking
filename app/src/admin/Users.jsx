@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useDB, fmtCoins, fmtDateTime, createUser, resetPassword, adjustBalance, setUserStatus, getUserStats } from '../store/db';
+import { useDB, fmtCoins, fmtDateTime, createUser, resetPassword, adjustBalance, setUserStatus, getUserStats, needsSetup, resetWithdrawPassword, resetPayoutAccount } from '../store/db';
 import { useToast } from '../store/toast';
 import { Icon, Modal, EmptyState, StatusBadge, CopyBtn, SectionTitle } from '../components/ui';
 
@@ -66,12 +66,28 @@ export default function Users() {
   };
 
   const doSuspend = async (u) => {
-    const res = await setUserStatus(u.id, 'suspended');
+    const reason = window.prompt(`Ban @${u.username}? They are signed out at once and cannot log in.\nReason (optional, e.g. fake screenshot):`);
+    if (reason === null) return; // cancelled
+    const res = await setUserStatus(u.id, 'suspended', reason);
     if (res.error) {
       toast.error(res.error);
       return;
     }
-    toast.info(`@${u.username} suspended`);
+    toast.info(`@${u.username} banned / suspended`);
+  };
+
+  const doResetW = async (u) => {
+    if (!window.confirm(`Reset the WITHDRAWAL password of @${u.username}? They must set a new one before withdrawing.`)) return;
+    const res = await resetWithdrawPassword(u.id);
+    if (res.error) return toast.error(res.error);
+    toast.success(`@${u.username} must set a new withdrawal password`);
+  };
+
+  const doResetPayout = async (u) => {
+    if (!window.confirm(`Unlock the payout account (${u.payoutAccount || 'none'}) of @${u.username}? Only do this after verifying the reason.`)) return;
+    const res = await resetPayoutAccount(u.id);
+    if (res.error) return toast.error(res.error);
+    toast.success(`Payout account of @${u.username} unlocked`);
   };
 
   const doActivate = async (u) => {
@@ -127,6 +143,15 @@ export default function Users() {
                     <td>
                       <div style={{ fontWeight: 700 }}>@{u.username}</div>
                       <div className="tbl-sub">{u.name}</div>
+                      <div>
+                        {needsSetup(u) ? (
+                          <span className="flag-chip warn">setup pending</span>
+                        ) : (
+                          <span className="flag-chip ok">setup done</span>
+                        )}
+                        {u.hasWithdrawPass && <span className="flag-chip ok">W-pass set</span>}
+                        {u.payoutAccount && <span className="flag-chip warn" title="Payout account locked">pays to {u.payoutAccount}</span>}
+                      </div>
                     </td>
                     <td className="num" style={{ fontWeight: 700, color: 'var(--gold-2)' }}>{fmtCoins(u.balance)}</td>
                     <td className="num">
@@ -144,13 +169,21 @@ export default function Users() {
                         <button className="btn btn-ghost btn-xs" title="Issue new temporary password" onClick={() => doReset(u)}>
                           <Icon name="key" size={12} /> Reset pass
                         </button>
+                        <button className="btn btn-ghost btn-xs" title="Clear the withdrawal password / lock" onClick={() => doResetW(u)}>
+                          <Icon name="lock" size={12} /> Reset W-pass
+                        </button>
+                        {u.payoutAccount && (
+                          <button className="btn btn-ghost btn-xs" title="Allow a different payout account" onClick={() => doResetPayout(u)}>
+                            <Icon name="bank" size={12} /> Unlock payout
+                          </button>
+                        )}
                         {u.status === 'active' ? (
                           <button
                             className="btn btn-ghost btn-xs"
                             style={{ color: 'var(--red)' }}
                             onClick={() => doSuspend(u)}
                           >
-                            Suspend
+                            Ban
                           </button>
                         ) : (
                           <button

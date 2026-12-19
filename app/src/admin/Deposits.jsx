@@ -12,6 +12,13 @@ export default function Deposits() {
   const [rejecting, setRejecting] = useState(null); // deposit being rejected
   const [reason, setReason] = useState('');
 
+  // other players who paid from the same account (account sharing) / same UTR
+  const sharedWith = (d) => {
+    const key = String(d.payerAccount || '').trim().toLowerCase();
+    if (!key) return [];
+    return [...new Set(db.deposits.filter((x) => x.userId !== d.userId && String(x.payerAccount || '').trim().toLowerCase() === key).map((x) => '@' + x.username))];
+  };
+
   const pending = db.deposits.filter((d) => d.status === 'pending');
   const processed = db.deposits.filter((d) => d.status !== 'pending').slice(0, 30);
 
@@ -74,6 +81,11 @@ export default function Deposits() {
                 </div>
                 <div className="row-sub">
                   Paid ₹{fmtCoins(d.amount)} · UTR <b>{d.txnRef}</b>
+                  <br />
+                  Paid from: <b>{d.payerAccount || '— not given —'}</b>
+                  {sharedWith(d).length > 0 && (
+                    <span className="flag-chip bad">⚠ same account used by {sharedWith(d).join(', ')}</span>
+                  )}
                   <br />
                   Submitted {fmtDateTime(d.createdAt)}
                 </div>
@@ -149,6 +161,19 @@ export default function Deposits() {
                 <div className="tbl-sub">UTR {view.txnRef}</div>
               </div>
             </div>
+            <div className="pay-row">
+              <span className="pay-k">Paid from (player's own account)</span>
+              <span className="pay-v">{view.payerAccount || '—'}</span>
+            </div>
+            {sharedWith(view).length > 0 && (
+              <div className="note-box red mt12">
+                <Icon name="alert" size={15} />
+                <span>
+                  <b>Account sharing?</b> The same paying account was used by {sharedWith(view).join(', ')}. Reject
+                  and consider banning if this is not the same person.
+                </span>
+              </div>
+            )}
             <ProofImage deposit={view} alt="Payment proof" style={{ width: '100%', borderRadius: 12, border: '1px solid var(--line)' }} />
             <div className="note-box gold mt12">
               <Icon name="alert" size={15} />

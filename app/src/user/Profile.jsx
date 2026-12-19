@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useDB, fmtCoins, fmtDateTime, changePassword } from '../store/db';
+import { useDB, fmtCoins, fmtDateTime, changePassword, setWithdrawPassword, passwordProblem, withdrawPassProblem } from '../store/db';
 import { useOutletContext, Link } from 'react-router-dom';
 import { useAuth } from '../store/auth';
 import { useToast } from '../store/toast';
@@ -19,8 +19,33 @@ export default function Profile() {
   const [np2, setNp2] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // withdrawal password
+  const [wLogin, setWLogin] = useState('');
+  const [wCur, setWCur] = useState('');
+  const [wNew, setWNew] = useState('');
+  const [wNew2, setWNew2] = useState('');
+  const [wBusy, setWBusy] = useState(false);
+
+  const submitW = async (e) => {
+    e.preventDefault();
+    const problem = withdrawPassProblem(wNew);
+    if (problem) return toast.error(problem);
+    if (wNew !== wNew2) return toast.error('Withdrawal passwords do not match');
+    setWBusy(true);
+    const res = await setWithdrawPassword(user.id, { loginPassword: wLogin, current: wCur, next: wNew });
+    setWBusy(false);
+    if (res.error) return toast.error(res.error);
+    toast.success('Withdrawal password changed');
+    setWLogin(''); setWCur(''); setWNew(''); setWNew2('');
+  };
+
   const submit = async (e) => {
     e.preventDefault();
+    const problem = passwordProblem(np, user.username);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
     if (np !== np2) {
       toast.error('New passwords do not match');
       return;
@@ -80,7 +105,7 @@ export default function Profile() {
           <div className="form-row">
             <div className="field">
               <label className="label">New password</label>
-              <input className="input" type="password" placeholder="Min 6 characters" value={np} onChange={(e) => setNp(e.target.value)} autoComplete="new-password" />
+              <input className="input" type="password" placeholder="Min 8 chars, letter + number" value={np} onChange={(e) => setNp(e.target.value)} autoComplete="new-password" />
             </div>
             <div className="field">
               <label className="label">Confirm new password</label>
@@ -94,13 +119,48 @@ export default function Profile() {
         </form>
       </div>
 
+      <SectionTitle icon="lock">Withdrawal password</SectionTitle>
+      <div className="card">
+        <div className="note-box mb12">
+          <Icon name="info" size={15} />
+          <span>
+            Asked on every withdrawal. Must differ from your login password.
+            {u.payoutAccount ? <> Payout account locked to <b>{u.payoutAccount}</b>.</> : <> Your payout account locks to the first one you withdraw to.</>}
+          </span>
+        </div>
+        <form onSubmit={submitW}>
+          <div className="field">
+            <label className="label">Login password (to confirm it is you)</label>
+            <input className="input" type="password" value={wLogin} onChange={(e) => setWLogin(e.target.value)} autoComplete="current-password" />
+          </div>
+          <div className="field">
+            <label className="label">Current withdrawal password</label>
+            <input className="input" type="password" value={wCur} onChange={(e) => setWCur(e.target.value)} autoComplete="off" />
+          </div>
+          <div className="form-row">
+            <div className="field">
+              <label className="label">New withdrawal password</label>
+              <input className="input" type="password" placeholder="6–32 characters" value={wNew} onChange={(e) => setWNew(e.target.value)} autoComplete="off" />
+            </div>
+            <div className="field">
+              <label className="label">Confirm</label>
+              <input className="input" type="password" value={wNew2} onChange={(e) => setWNew2(e.target.value)} autoComplete="off" />
+            </div>
+          </div>
+          <button className="btn btn-gold btn-block" disabled={wBusy || !wLogin || !wCur || !wNew}>
+            {wBusy ? <span className="spinner" /> : <Icon name="lock" size={15} />}
+            Change withdrawal password
+          </button>
+        </form>
+      </div>
+
       <SectionTitle icon="shield">Responsible play</SectionTitle>
       <div className="note-box">
         <Icon name="shield" size={16} />
         <span>
           Betting can be addictive — play within your limits. To set a limit, take a break or self-exclude,
           contact the owner; it takes effect immediately. Gambling is only for adults in jurisdictions where
-          it is legal. Read the <Link to="/terms" target="_blank">Terms &amp; Conditions</Link>.
+          it is legal. Read the <Link to="/terms" target="_blank">Rules, Terms &amp; Conditions</Link>.
         </span>
       </div>
 

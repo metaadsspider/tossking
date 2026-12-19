@@ -16,6 +16,18 @@ export default function Withdrawals() {
 
   const userOf = (w) => db.users.find((u) => u.id === w.userId);
 
+  // Rule: withdrawal account must be the same account the player deposited from
+  const accountCheck = (w) => {
+    const paid = db.deposits.filter((d) => d.userId === w.userId && d.status === 'approved');
+    if (paid.length === 0) return { tone: 'warn', text: 'No approved deposit yet' };
+    const payers = [...new Set(paid.map((d) => String(d.payerAccount || '').trim().toLowerCase()).filter(Boolean))];
+    if (w.method === 'bank') return { tone: 'warn', text: `Bank payout — verify holder name matches. Deposited from: ${payers.join(', ') || '—'}` };
+    if (payers.includes(String(w.upiId).trim().toLowerCase())) return { tone: 'ok', text: 'Same account as deposit ✓' };
+    return { tone: 'bad', text: `⚠ Different from deposit account (${payers.join(', ') || '—'})` };
+  };
+  const sharedPayout = (w) =>
+    db.withdrawals.filter((x) => x.userId !== w.userId && w.method === 'upi' && x.method === 'upi' && x.upiId.toLowerCase() === w.upiId.toLowerCase());
+
   const [busy, setBusy] = useState(false);
 
   const doApprove = async () => {
@@ -84,6 +96,11 @@ export default function Withdrawals() {
                     )}
                     <br />
                     Holder: {w.accountName} · Wallet now: {fmtCoins(u?.balance ?? 0)} · Requested {fmtDateTime(w.createdAt)}
+                    <br />
+                    <span className={`flag-chip ${accountCheck(w).tone}`}>{accountCheck(w).text}</span>
+                    {sharedPayout(w).length > 0 && (
+                      <span className="flag-chip bad">⚠ also used by @{sharedPayout(w)[0].username}</span>
+                    )}
                   </div>
                 </div>
                 <div className="row-side">

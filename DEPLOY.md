@@ -231,3 +231,36 @@ Then use the login page's "First-time owner setup" with your local secret.
 - **Legal reminder:** the app enforces an 18+ / "betting is legal where you
   live" gate and full Terms & Conditions, but as the operator you are still
   responsible for licensing and compliance in every jurisdiction you serve.
+
+
+---
+
+## Security checklist (do this before real players use the site)
+
+1. **Re-run the database setup and redeploy** after every update (new tables are added safely):
+   ```
+   cd server
+   npm run db:init
+   npm run deploy
+   ```
+2. **Lock the API to your website.** In `server/wrangler.toml` change
+   `ALLOWED_ORIGIN = "*"` to your real site, e.g. `ALLOWED_ORIGIN = "https://your-site.vercel.app"`, then `npm run deploy`.
+3. **Use a long owner password** (10+ characters, letters + numbers). The owner login is the one account that can move money.
+4. **Country rule:** Owner panel → Settings → *Country rule* (blocked countries / allowed-only countries, 2-letter codes). It is enforced on the server using Cloudflare's own country lookup.
+5. **Cloudflare dashboard (recommended):** turn on *Bot Fight Mode* and, on your domain, add a WAF rate-limit rule for `/api/login`.
+6. **Audit trail:** every login, password change, reset, approval, ban and settings change is stored in the `audit_log` table.
+   View it with: `npx wrangler d1 execute tossking-db --remote --command "SELECT * FROM audit_log ORDER BY id DESC LIMIT 50"`
+7. If you change the rules text, bump `RULES_VERSION` in **both** `server/src/index.js` and `app/src/store/db.js`; every player then has to accept the rules again.
+
+### What the platform enforces
+| Rule | Where it is enforced |
+|---|---|
+| New player must replace the temporary password, set a withdrawal password and accept the rules before playing / depositing / withdrawing | Server (`SETUP_REQUIRED`) + `/welcome` page |
+| Withdrawal password on every withdrawal; 5 wrong tries = 30-minute lock | Server |
+| Only ONE pending withdrawal at a time (atomic, race-safe) | Server |
+| Withdrawals only to ONE locked payout account per player; one payout account per player | Server |
+| Deposit must state the account paid from; same UTR can't be used twice; image-only proofs | Server |
+| Owner sees "same account as deposit" and "account shared with another player" warnings | Owner panel |
+| Brute-force: 8 wrong passwords lock an ID for 10 min; 30 logins / 10 min per IP; per-user limits on bets, deposits, withdrawals, password changes | Server |
+| Sessions: 256-bit random tokens stored hashed, 7-day expiry, max 5 devices, all other devices signed out on password change, banned users signed out instantly | Server |
+| Security headers (CSP, no framing, nosniff, HSTS…) on the website and the API | Vercel + Worker |

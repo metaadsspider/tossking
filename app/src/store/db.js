@@ -50,6 +50,44 @@ export function fmtDateTime(iso) {
   });
 }
 
+/* ---------------- account-setup rules (shared with the server) ---------------- */
+
+// bump when the platform rules change: everyone must accept them again
+export const RULES_VERSION = 1;
+
+const COMMON_PASSWORDS = new Set([
+  'password', 'password1', 'password123', '12345678', '123456789', '1234567890', 'qwerty123', 'qwertyuiop',
+  'iloveyou', 'admin123', 'letmein1', 'welcome1', 'abc12345', 'abcd1234', '11111111', '00000000', 'test1234',
+  'tossking', 'tossking1', 'tossking123', 'owner123', 'owner@123', 'demo1234', 'player123',
+]);
+
+// login password: 8+ chars, a letter AND a number, not common, not containing the User ID
+export function passwordProblem(pw, username) {
+  pw = String(pw || '');
+  if (pw.length < 8) return 'Password must be at least 8 characters';
+  if (pw.length > 100) return 'Password is too long (max 100 characters)';
+  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return 'Password must contain at least one letter and one number';
+  if (COMMON_PASSWORDS.has(pw.toLowerCase())) return 'That password is too common — choose a harder one';
+  if (username && String(username).length >= 4 && pw.toLowerCase().includes(String(username).toLowerCase()))
+    return 'Password must not contain your User ID';
+  return '';
+}
+
+// withdrawal password: 6-32 chars (digits allowed), not trivially guessable
+export function withdrawPassProblem(pw) {
+  pw = String(pw || '');
+  if (pw.length < 6) return 'Withdrawal password must be at least 6 characters';
+  if (pw.length > 32) return 'Withdrawal password is too long (max 32 characters)';
+  if (/^(.)\1+$/.test(pw) || ['123456', '1234567', '12345678', '654321', '000000', '111111'].includes(pw))
+    return 'Withdrawal password is too easy to guess';
+  return '';
+}
+
+// a player must (1) replace the temp password, (2) set a withdrawal password, (3) accept the rules
+export function needsSetup(u) {
+  return !!u && u.role === 'user' && (!!u.mustChangePass || !u.hasWithdrawPass || !u.rulesAccepted);
+}
+
 function secureRandomInt(n) {
   const a = new Uint32Array(1);
   window.crypto.getRandomValues(a);
@@ -99,9 +137,10 @@ export function setToken(t) {
 }
 
 class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -116,7 +155,7 @@ async function callAPI(method, path, body) {
   });
   let data = {};
   try { data = await res.json(); } catch { /* non-json */ }
-  if (!res.ok) throw new ApiError(data.error || 'Something went wrong — please try again', res.status);
+  if (!res.ok) throw new ApiError(data.error || 'Something went wrong — please try again', res.status, data.code);
   return data;
 }
 
@@ -127,6 +166,8 @@ async function act(method, path, body) {
     await refresh();
     return r;
   } catch (e) {
+    // server says setup is unfinished (or rules changed): re-sync so the app redirects to /welcome
+    if (e.code === 'SETUP_REQUIRED') await refresh();
     return { error: e.message || 'Network error — check your connection and try again' };
   }
 }
@@ -144,6 +185,8 @@ function defaultSettings() {
     minBet: 10,
     maxBet: 5000,
     payoutRate: 95,
+    blockedCountries: '',
+    allowedCountries: '',
   };
 }
 
@@ -179,6 +222,7 @@ function loadDB() {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.users) && parsed.users.length) {
         if (!Array.isArray(parsed.matches)) parsed.matches = [];
+        parsed.settings = { ...defaultSettings(), ...(parsed.settings || {}) };
         return parsed;
       }
     }
@@ -351,8 +395,7 @@ export async function login(usernameOrId, password) {
   if (MODE === 'local') {
     const uname = String(usernameOrId || '').trim().toLowerCase();
     const user = db.users.find((u) => u.username.toLowerCase() === uname);
-    if (!user) return { error: 'Account not found. Check your User ID.' };
-    if (user.password !== password) return { error: 'Incorrect password. Try again.' };
+    if (!user || user.password !== password) return { error: 'Incorrect User ID or password.' };
     if (user.status !== 'active')
       return { error: 'Your account is suspended. Please contact the owner.' };
     return { user };
@@ -383,12 +426,17 @@ export async function changePassword(userId, currentPass, newPass) {
         return;
       }
       const np = String(newPass || '');
-      if (np.length < 6) {
-        result = { error: 'New password must be at least 6 characters' };
-        return;
-      }
       if (np === u.password) {
         result = { error: 'New password must be different from the current one' };
+        return;
+      }
+      const problem = passwordProblem(np, u.username);
+      if (problem) {
+        result = { error: problem };
+        return;
+      }
+      if (u.withdrawPass && np === u.withdrawPass) {
+        result = { error: 'Login password must be different from your withdrawal password' };
         return;
       }
       u.password = np;
@@ -398,6 +446,62 @@ export async function changePassword(userId, currentPass, newPass) {
     return result;
   }
   return act('POST', '/api/me/password', { current: currentPass, next: newPass });
+}
+
+// Set (first time) or change the WITHDRAWAL password.
+export async function setWithdrawPassword(userId, { loginPassword, next, current }) {
+  if (MODE === 'local') {
+    let result;
+    mutate((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      if (!u) { result = { error: 'Account not found' }; return; }
+      if (u.mustChangePass) { result = { error: 'Change your temporary login password first' }; return; }
+      if (u.password !== String(loginPassword || '')) { result = { error: 'Your login password is incorrect' }; return; }
+      if (u.hasWithdrawPass) {
+        if (u.wdLockedUntil && u.wdLockedUntil > Date.now()) {
+          result = { error: 'Withdrawal password is locked after too many wrong attempts. Try again later or contact the owner.' };
+          return;
+        }
+        if (u.withdrawPass !== String(current || '')) {
+          u.wdFails = (u.wdFails || 0) + 1;
+          if (u.wdFails >= 5) u.wdLockedUntil = Date.now() + 30 * 60 * 1000;
+          result = { error: 'Current withdrawal password is incorrect' };
+          return;
+        }
+      }
+      const np = String(next || '');
+      const problem = withdrawPassProblem(np);
+      if (problem) { result = { error: problem }; return; }
+      if (np === u.password) { result = { error: 'Withdrawal password must be DIFFERENT from your login password' }; return; }
+      u.withdrawPass = np;
+      u.hasWithdrawPass = true;
+      u.wdFails = 0;
+      u.wdLockedUntil = 0;
+      result = { ok: true };
+    });
+    return result;
+  }
+  return act('POST', '/api/me/withdraw-password', { loginPassword, next, current });
+}
+
+export async function acceptRules(userId, { accept, confirmAge, confirmCountry }) {
+  if (MODE === 'local') {
+    let result;
+    mutate((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      if (!u) { result = { error: 'Account not found' }; return; }
+      if (u.mustChangePass) { result = { error: 'Change your temporary login password first' }; return; }
+      if (accept !== true || confirmAge !== true || confirmCountry !== true) {
+        result = { error: 'You must tick every confirmation to continue' };
+        return;
+      }
+      u.rulesAccepted = true;
+      u.rulesAcceptedAt = nowISO();
+      result = { ok: true };
+    });
+    return result;
+  }
+  return act('POST', '/api/me/accept-rules', { accept, confirmAge, confirmCountry });
 }
 
 /* ================= users (owner) ================= */
@@ -419,12 +523,17 @@ export async function createUser({ name, username, initialCoins = 0 }) {
         result = { error: 'User ID must be 3-15 characters (letters, numbers, _)' };
         return;
       }
-      const tempPass = randStr(6);
+      const tempPass = randStr(8);
       const user = {
         id: uid('U_'),
         role: 'user',
         username: uname,
         password: tempPass,
+        hasWithdrawPass: false,
+        withdrawPass: '',
+        rulesAccepted: false,
+        payoutKey: '',
+        payoutAccount: '',
         name: String(name || uname).trim(),
         balance: Math.max(0, Math.floor(Number(initialCoins) || 0)),
         status: 'active',
@@ -459,7 +568,7 @@ export async function resetPassword(userId) {
         result = { error: 'User not found' };
         return;
       }
-      const tempPass = randStr(6);
+      const tempPass = randStr(8);
       u.password = tempPass;
       u.mustChangePass = true;
       result = { tempPassword: tempPass };
@@ -504,7 +613,7 @@ export async function adjustBalance(userId, delta, note) {
   return act('POST', `/api/users/${encodeURIComponent(userId)}/balance`, { delta, note });
 }
 
-export async function setUserStatus(userId, status) {
+export async function setUserStatus(userId, status, reason = '') {
   if (MODE === 'local') {
     mutate((d) => {
       const u = d.users.find((x) => x.id === userId);
@@ -512,7 +621,31 @@ export async function setUserStatus(userId, status) {
     });
     return { ok: true };
   }
-  return act('POST', `/api/users/${encodeURIComponent(userId)}/status`, { status });
+  return act('POST', `/api/users/${encodeURIComponent(userId)}/status`, { status, reason });
+}
+
+// forgotten withdrawal password / lock: the player must set a new one on next visit
+export async function resetWithdrawPassword(userId) {
+  if (MODE === 'local') {
+    mutate((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      if (u) { u.hasWithdrawPass = false; u.withdrawPass = ''; u.wdFails = 0; u.wdLockedUntil = 0; }
+    });
+    return { ok: true };
+  }
+  return act('POST', `/api/users/${encodeURIComponent(userId)}/withdraw-reset`);
+}
+
+// let a player register a different payout account (owner verified the reason)
+export async function resetPayoutAccount(userId) {
+  if (MODE === 'local') {
+    mutate((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      if (u) { u.payoutKey = ''; u.payoutAccount = ''; }
+    });
+    return { ok: true };
+  }
+  return act('POST', `/api/users/${encodeURIComponent(userId)}/payout-reset`);
 }
 
 /* ================= games & betting ================= */
@@ -784,7 +917,7 @@ export async function cancelMatch(matchId) {
 
 /* ================= deposits ================= */
 
-export async function requestDeposit(userId, { amount, txnRef, screenshot }) {
+export async function requestDeposit(userId, { amount, txnRef, screenshot, payerAccount }) {
   if (MODE === 'local') {
     let result;
     mutate((d) => {
@@ -807,6 +940,18 @@ export async function requestDeposit(userId, { amount, txnRef, screenshot }) {
         result = { error: 'Enter the UTR / transaction reference from your payment app' };
         return;
       }
+      if (!/^[A-Za-z0-9_-]{6,40}$/.test(String(txnRef).trim())) {
+        result = { error: 'UTR looks invalid — use the letters/numbers shown in your payment app (6-40 characters)' };
+        return;
+      }
+      if (String(payerAccount || '').trim().length < 3) {
+        result = { error: 'Enter the UPI ID / account you PAID FROM — it must be your own account' };
+        return;
+      }
+      if (d.deposits.some((x) => x.txnRef.toLowerCase() === String(txnRef).trim().toLowerCase() && x.status !== 'rejected')) {
+        result = { error: 'This UTR has already been submitted. Each payment can be used only once.' };
+        return;
+      }
       if (!screenshot) {
         result = { error: 'Attach the payment screenshot — the owner needs it to verify your payment' };
         return;
@@ -818,6 +963,7 @@ export async function requestDeposit(userId, { amount, txnRef, screenshot }) {
         name: u.name,
         amount: amt,
         txnRef: String(txnRef).trim(),
+        payerAccount: String(payerAccount).trim(),
         screenshot,
         status: 'pending',
         coinsAdded: 0,
@@ -830,7 +976,7 @@ export async function requestDeposit(userId, { amount, txnRef, screenshot }) {
     });
     return result;
   }
-  return act('POST', '/api/deposits', { amount, txnRef, screenshot });
+  return act('POST', '/api/deposits', { amount, txnRef, screenshot, payerAccount });
 }
 
 export async function approveDeposit(depositId, coinsToAdd) {
@@ -880,7 +1026,7 @@ export async function rejectDeposit(depositId, note) {
 
 /* ================= withdrawals ================= */
 
-export async function requestWithdrawal(userId, { amount, method, accountName, upiId, accountNumber, ifsc, bankName }) {
+export async function requestWithdrawal(userId, { amount, method, accountName, upiId, accountNumber, ifsc, bankName, withdrawPassword }) {
   if (MODE === 'local') {
     let result;
     mutate((d) => {
@@ -909,12 +1055,16 @@ export async function requestWithdrawal(userId, { amount, method, accountName, u
         };
         return;
       }
+      if (d.withdrawals.some((x) => x.userId === u.id && x.status === 'pending')) {
+        result = { error: 'You already have a withdrawal waiting for the owner. Wait until it is approved or rejected before requesting another.' };
+        return;
+      }
       if (!String(accountName || '').trim()) {
         result = { error: 'Enter the account holder name' };
         return;
       }
-      if (method === 'upi' && !String(upiId || '').trim()) {
-        result = { error: 'Enter your UPI ID' };
+      if (method === 'upi' && !/^[a-z0-9._-]{2,40}@[a-z][a-z0-9.-]{1,30}$/.test(String(upiId || '').trim().toLowerCase())) {
+        result = { error: 'Enter a valid UPI ID (like name@bank)' };
         return;
       }
       if (method === 'bank') {
@@ -927,6 +1077,50 @@ export async function requestWithdrawal(userId, { amount, method, accountName, u
           return;
         }
       }
+      // withdrawal password (separate from login) with a 5-try / 30-minute lock
+      if (!u.hasWithdrawPass) {
+        result = { error: 'Set your withdrawal password first.' };
+        return;
+      }
+      if (u.wdLockedUntil && u.wdLockedUntil > Date.now()) {
+        result = { error: 'Withdrawals are locked for 30 minutes after too many wrong withdrawal-password attempts.' };
+        return;
+      }
+      if (!withdrawPassword) {
+        result = { error: 'Enter your withdrawal password' };
+        return;
+      }
+      if (u.withdrawPass !== String(withdrawPassword)) {
+        u.wdFails = (u.wdFails || 0) + 1;
+        const left = Math.max(0, 5 - u.wdFails);
+        if (u.wdFails >= 5) u.wdLockedUntil = Date.now() + 30 * 60 * 1000;
+        result = {
+          error: left > 0
+            ? `Wrong withdrawal password. ${left} attempt(s) left before a 30-minute lock.`
+            : 'Wrong withdrawal password. Withdrawals are now locked for 30 minutes.',
+        };
+        return;
+      }
+      u.wdFails = 0;
+
+      // one payout account per player, and one player per payout account
+      const payoutKey = method === 'upi'
+        ? `upi:${String(upiId).trim().toLowerCase()}`
+        : `bank:${String(accountNumber).trim()}:${String(ifsc).trim().toUpperCase()}`;
+      const payoutLabel = method === 'upi'
+        ? String(upiId).trim().toLowerCase()
+        : `A/C •••${String(accountNumber).trim().slice(-4)} (${String(ifsc).trim().toUpperCase()})`;
+      if (u.payoutKey && u.payoutKey !== payoutKey) {
+        result = { error: `Withdrawals must go to the SAME account every time (${u.payoutAccount}). Contact the owner if you need to change it.` };
+        return;
+      }
+      if (!u.payoutKey && d.users.some((x) => x.id !== u.id && x.payoutKey === payoutKey)) {
+        result = { error: 'This payout account is already linked to another player. Account sharing is not allowed.' };
+        return;
+      }
+      u.payoutKey = payoutKey;
+      u.payoutAccount = payoutLabel;
+
       // coins are held (deducted) immediately, refunded if owner rejects
       u.balance -= amt;
       const wd = {
@@ -952,7 +1146,7 @@ export async function requestWithdrawal(userId, { amount, method, accountName, u
     return result;
   }
   return act('POST', '/api/withdrawals', {
-    amount, method, accountName, upiId, accountNumber, ifsc, bankName,
+    amount, method, accountName, upiId, accountNumber, ifsc, bankName, withdrawPassword,
   });
 }
 
@@ -1061,6 +1255,11 @@ function seedDB() {
         balance: 1000,
         status: 'active',
         mustChangePass: false,
+        hasWithdrawPass: false,
+        withdrawPass: '',
+        rulesAccepted: false,
+        payoutKey: '',
+        payoutAccount: '',
         createdAt: t,
       },
     ],
@@ -1094,6 +1293,8 @@ function seedDB() {
       minBet: 10,
       maxBet: 5000,
       payoutRate: 95,
+      blockedCountries: '',
+      allowedCountries: '',
     },
   };
 }
