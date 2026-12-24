@@ -113,7 +113,7 @@ const SECTIONS = [
         </p>
         <ul>
           <li>Set yourself a fixed budget and time limit before you play.</li>
-          <li>You can ask the owner to <b>set a betting/limit cap or suspend (self-exclude) your account</b> at any time. The request takes effect immediately and a self-exclusion lasts at least 30 days.</li>
+          <li>You can set a <b>daily loss limit</b> or <b>take a break from 24 hours to 6 months</b> yourself on the Account page. Both start immediately, and a break cannot be ended early.</li>
           <li>If gambling stops being fun, stop. Talk to someone you trust, or contact a local problem-gambling helpline.</li>
         </ul>
       </>

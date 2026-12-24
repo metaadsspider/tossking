@@ -2,6 +2,20 @@ import React, { useState } from 'react';
 import { useDB, fmtCoins, fmtDateTime, approveDeposit, rejectDeposit } from '../store/db';
 import { useToast } from '../store/toast';
 import { Icon, Modal, EmptyState, StatusBadge, SectionTitle, ProofImage } from '../components/ui';
+import { downloadCSV } from '../store/csv';
+
+const CSV = [
+  ['ID', (r) => r.id],
+  ['Time', (r) => r.createdAt],
+  ['Player', (r) => r.username],
+  ['Name', (r) => r.name],
+  ['Amount', (r) => r.amount],
+  ['UTR', (r) => r.txnRef],
+  ['Paid from', (r) => r.payerAccount],
+  ['Coins added', (r) => r.coinsAdded],
+  ['Status', (r) => r.status],
+  ['Note', (r) => r.note],
+];
 
 export default function Deposits() {
   const db = useDB();
@@ -64,7 +78,12 @@ export default function Deposits() {
           <h2>Deposit Approvals</h2>
           <div className="sub">Verify the payment screenshot and UTR, then credit coins to the player's wallet.</div>
         </div>
+        <div className="flex">
         {pending.length > 0 && <span className="badge badge-warn">{pending.length} pending</span>}
+        <button className="btn btn-ghost btn-sm" disabled={!db.deposits.length} onClick={() => downloadCSV('deposits', CSV, db.deposits)}>
+          <Icon name="deposit" size={14} /> Export CSV
+        </button>
+        </div>
       </div>
 
       {pending.length === 0 ? (

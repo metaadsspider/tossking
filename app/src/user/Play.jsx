@@ -97,6 +97,8 @@ export default function Play() {
         </div>
       </div>
 
+      <div className="play-grid">
+      <div>
       {/* game switcher */}
       <div className="tabs mt16">
         {Object.values(GAMES).map((g) => (
@@ -203,7 +205,7 @@ export default function Play() {
               <b>+{fmtCoins(potentialWin)}</b>
             </div>
           ) : (
-            <div className="payout-preview" style={{ borderColor: 'var(--line)', background: 'rgba(148,170,210,0.05)', color: 'var(--muted)' }}>
+            <div className="payout-preview" style={{ borderColor: 'var(--line)', background: 'rgba(160,205,184,0.05)', color: 'var(--muted)' }}>
               <span>Pick your side &amp; enter the amount</span>
               <b>{settings.payoutRate}% payout</b>
             </div>
@@ -217,7 +219,7 @@ export default function Play() {
             ) : (
               <>
                 <Icon name={game === 'toss' ? 'coin' : 'dice'} size={17} />
-                Toss {amt > 0 ? `${fmtCoins(amt)} coins` : ''} {choice ? `on ${GAMES[game].options.find((o) => o.id === choice)?.label}` : ''}
+                {game === 'toss' ? 'Toss' : 'Roll'} {amt > 0 ? `${fmtCoins(amt)} coins` : ''} {choice ? `on ${GAMES[game].options.find((o) => o.id === choice)?.label}` : ''}
               </>
             )}
           </button>
@@ -229,6 +231,9 @@ export default function Play() {
         </div>
       </div>
 
+      </div>
+
+      <div className="play-side">
       {/* recent bets */}
       <SectionTitle icon="history">My last bets</SectionTitle>
       {myBets.length === 0 ? (
@@ -260,6 +265,9 @@ export default function Play() {
           ))}
         </div>
       )}
+
+      </div>
+      </div>
 
       {/* result modal */}
       {lastBet && (

@@ -136,6 +136,15 @@ CREATE TABLE IF NOT EXISTS user_security (
 -- one payout account can belong to only ONE player (no account sharing)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sec_payout ON user_security(payout_key) WHERE payout_key != '';
 
+-- Safety limits a player sets for themselves (Account page)
+CREATE TABLE IF NOT EXISTS player_limits (
+  user_id       TEXT PRIMARY KEY,
+  loss_limit    INTEGER NOT NULL DEFAULT 0,  -- max net loss per 24 h, 0 = none
+  next_limit    INTEGER,                     -- a raised limit waiting out its 24 h delay
+  next_limit_at TEXT,
+  break_until   TEXT                         -- no bets or deposits before this time
+);
+
 -- The account the player says they PAID FROM (owner compares it with the payout account)
 CREATE TABLE IF NOT EXISTS deposit_extra (
   deposit_id    TEXT PRIMARY KEY,

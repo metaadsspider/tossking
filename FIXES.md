@@ -58,3 +58,26 @@ Until all three are done the server refuses bets, deposits and withdrawals (not 
 - Owner balance adjustments are now relative updates (a concurrent bet can't be overwritten); owner-only routes can't target the owner account.
 
 **IMPORTANT when updating:** keep your own `server/wrangler.toml` (it holds your D1 database id); run `npm run db:init` then `npm run deploy` in `server`, push the `app` to Vercel.
+
+---
+
+# Round 3 — new look, site logo, safety limits
+
+## Owner panel
+- **Logo & Settings:** upload, preview, change or remove the site logo (PNG / JPG / WebP). It appears on the login page,
+  headers, menus and browser tab. Only the owner can change it (`PUT /api/logo`). SVG is refused because it can carry scripts.
+- Site name now shows everywhere (it was hardcoded as "TossKing" in the headers). New: login tagline, announcement banner, support contact.
+- **Activity Log** page for the existing audit table; match create / settle / cancel are now logged too.
+- CSV export for players, bets, deposits and withdrawals.
+- Matches: move the toss time or close betting early.
+
+## Fair play
+- **Match betting now closes automatically at toss time.** Before this, players could bet after the real toss until the owner
+  recorded the result. Closed betting cannot be reopened. Matches created before this update have no timezone saved,
+  so close those by hand.
+
+## Players
+- Daily loss limit (lowering is instant, raising or removing waits 24 hours) and breaks of 1 day to 6 months. Both enforced by the server.
+- Match countdown, wide-screen layout with side menu, new colours and type.
+
+**IMPORTANT when updating:** run `npm run db:init` **before** `npm run deploy` in `server` (new table `player_limits`), then push `app` to Vercel.

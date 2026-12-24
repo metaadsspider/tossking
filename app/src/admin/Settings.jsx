@@ -4,6 +4,7 @@ import { useToast } from '../store/toast';
 import { useAuth } from '../store/auth';
 import { useNavigate } from 'react-router-dom';
 import { Icon, Modal } from '../components/ui';
+import LogoCard from './LogoCard';
 
 export default function Settings() {
   const db = useDB();
@@ -21,6 +22,10 @@ export default function Settings() {
     e.preventDefault();
     const patch = {
       siteName: String(form.siteName || '').trim() || 'TossKing',
+      tagline: String(form.tagline || '').trim(),
+      announcement: String(form.announcement || '').trim(),
+      supportContact: String(form.supportContact || '').trim(),
+      showSiteName: String(form.showSiteName) === '0' ? '0' : '1',
       upiId: String(form.upiId || '').trim(),
       upiName: String(form.upiName || '').trim(),
       upiNumber: String(form.upiNumber || '').trim(),
@@ -56,25 +61,54 @@ export default function Settings() {
     <div>
       <div className="page-h">
         <div>
-          <h2>Platform Settings</h2>
-          <div className="sub">Payment details shown to players, limits and the payout rate.</div>
+          <h2>Logo &amp; Settings</h2>
+          <div className="sub">Your logo and site name, messages to players, payment details and limits.</div>
         </div>
       </div>
 
-      <form onSubmit={save}>
+      <LogoCard />
+
+      <form onSubmit={save} style={{ marginTop: 14 }}>
+        <div className="card">
+          <div className="card-t">
+            <Icon name="edit" size={16} /> Site name &amp; messages
+          </div>
+          <div className="form-row">
+            <div className="field">
+              <label className="label" htmlFor="set-name">Site name</label>
+              <input id="set-name" className="input" maxLength={80} value={form.siteName} onChange={set('siteName')} />
+              <label className="chk mt8">
+                <input
+                  type="checkbox"
+                  checked={String(form.showSiteName) !== '0'}
+                  onChange={(e) => setForm((f) => ({ ...f, showSiteName: e.target.checked ? '1' : '0' }))}
+                />
+                <span>Show the name next to an uploaded logo</span>
+              </label>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="set-tag">Login page tagline</label>
+              <input id="set-tag" className="input" maxLength={80} placeholder="Call the toss." value={form.tagline || ''} onChange={set('tagline')} />
+            </div>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="set-ann">Announcement to players</label>
+            <input id="set-ann" className="input" maxLength={240} placeholder="Leave empty to hide the banner" value={form.announcement || ''} onChange={set('announcement')} />
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="set-sup">Support contact</label>
+            <input id="set-sup" className="input" maxLength={120} placeholder="https:// link, email or phone number" value={form.supportContact || ''} onChange={set('supportContact')} />
+            <div className="field-hint">Shown on the login and account pages.</div>
+          </div>
+        </div>
+
         <div className="card">
           <div className="card-t">
             <Icon name="wallet" size={16} /> Deposit payment details (visible to players)
           </div>
-          <div className="form-row">
-            <div className="field">
-              <label className="label">Site name</label>
-              <input className="input" value={form.siteName} onChange={set('siteName')} />
-            </div>
-            <div className="field">
-              <label className="label">UPI ID</label>
-              <input className="input" placeholder="yourname@ybl" value={form.upiId} onChange={set('upiId')} />
-            </div>
+          <div className="field">
+            <label className="label">UPI ID</label>
+            <input className="input" placeholder="yourname@ybl" value={form.upiId} onChange={set('upiId')} />
           </div>
           <div className="form-row">
             <div className="field">

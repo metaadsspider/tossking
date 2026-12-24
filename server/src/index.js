@@ -196,6 +196,7 @@ const safeUser = (r) =>
     rulesAccepted: (r.rules_version || 0) >= RULES_VERSION,
     setupRequired: needsSetup(r),
     payoutAccount: r.payout_label || '',
+    limits: rowLimits(r),
     createdAt: isoTS(r.created_at),
   };
 
@@ -205,8 +206,21 @@ function needsSetup(r) {
 }
 
 const USER_SELECT = `SELECT u.*, (COALESCE(sec.withdraw_pass, '') != '') AS has_wd_pass,
-  COALESCE(sec.rules_version, 0) AS rules_version, COALESCE(sec.payout_label, '') AS payout_label
-  FROM users u LEFT JOIN user_security sec ON sec.user_id = u.id`;
+  COALESCE(sec.rules_version, 0) AS rules_version, COALESCE(sec.payout_label, '') AS payout_label,
+  COALESCE(lim.loss_limit, 0) AS loss_limit, lim.next_limit, lim.next_limit_at, lim.break_until
+  FROM users u LEFT JOIN user_security sec ON sec.user_id = u.id
+  LEFT JOIN player_limits lim ON lim.user_id = u.id`;
+
+// Player's own safety limits. A raised limit is parked in next_limit until next_limit_at.
+function rowLimits(r) {
+  const due = r.next_limit_at && Date.parse(isoTS(r.next_limit_at)) <= Date.now();
+  return {
+    lossLimit: due ? r.next_limit || 0 : r.loss_limit || 0, // 0 = no limit
+    nextLimit: r.next_limit_at && !due ? r.next_limit || 0 : null,
+    nextLimitAt: r.next_limit_at && !due ? isoTS(r.next_limit_at) : null,
+    breakUntil: r.break_until && Date.parse(isoTS(r.break_until)) > Date.now() ? isoTS(r.break_until) : null,
+  };
+}
 
 const rowDeposit = (r, withShot = false) =>
   r && {
@@ -298,6 +312,7 @@ const SETTING_KEYS = [
   'siteName', 'upiId', 'upiName', 'upiNumber', 'supportNote',
   'minDeposit', 'minWithdraw', 'maxWithdraw', 'minBet', 'maxBet', 'payoutRate',
   'blockedCountries', 'allowedCountries',
+  'tagline', 'announcement', 'supportContact', 'showSiteName',
 ];
 
 async function loadSettings(db) {
@@ -315,11 +330,17 @@ async function loadSettings(db) {
     payoutRate: 95,
     blockedCountries: '',
     allowedCountries: '',
+    tagline: '',
+    announcement: '',
+    supportContact: '',
+    showSiteName: '1',
+    logoVersion: '', // changes on every upload; '' = built-in logo
   };
   try {
-    const { results } = await db.prepare('SELECT key, value FROM settings').all();
+    // the logo image itself is large, so it is only served by GET /api/logo
+    const { results } = await db.prepare("SELECT key, value FROM settings WHERE key != 'siteLogo'").all();
     for (const row of results || []) {
-      if (SETTING_KEYS.includes(row.key)) defaults[row.key] = row.value;
+      if (row.key === 'logoVersion' || SETTING_KEYS.includes(row.key)) defaults[row.key] = row.value;
     }
   } catch {
     /* fresh database without seed — defaults apply */
@@ -469,9 +490,20 @@ on('GET', '/api/settings', async ({ db }) => {
       maxWithdraw: st.maxWithdraw,
       blockedCountries: st.blockedCountries,
       allowedCountries: st.allowedCountries,
+      tagline: st.tagline,
+      supportContact: st.supportContact,
+      showSiteName: st.showSiteName,
+      logoVersion: st.logoVersion,
     },
     rulesVersion: RULES_VERSION,
   });
+});
+
+// Site logo (public: the login page shows it). Clients refetch only when logoVersion changes.
+on('GET', '/api/logo', async ({ db }) => {
+  const { results } = await db.prepare("SELECT key, value FROM settings WHERE key IN ('siteLogo', 'logoVersion')").all();
+  const m = Object.fromEntries((results || []).map((r) => [r.key, r.value]));
+  return json({ logo: m.siteLogo || '', logoVersion: m.logoVersion || '' });
 });
 
 // First-time owner creation. Protected by BOOTSTRAP_SECRET; only works while
@@ -566,11 +598,13 @@ on('POST', '/api/login', async ({ db, body, ip, country }) => {
     .prepare(`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+${SESSION_DAYS} days'))`)
     .bind(tokenHash, user.id)
     .run();
-  // keep only the newest few sessions per account
+  // drop sessions from the old (un-hashed) token format, then keep only the
+  // most recently CREATED few per account (order by insertion, not by expiry date)
+  await db.prepare('DELETE FROM sessions WHERE length(token) != 64').run();
   await db
     .prepare(
       `DELETE FROM sessions WHERE user_id = ? AND token NOT IN
-         (SELECT token FROM sessions WHERE user_id = ? ORDER BY expires_at DESC LIMIT ${MAX_SESSIONS_PER_USER})`
+         (SELECT token FROM sessions WHERE user_id = ? ORDER BY rowid DESC LIMIT ${MAX_SESSIONS_PER_USER})`
     )
     .bind(user.id, user.id)
     .run();
@@ -725,6 +759,68 @@ on('POST', '/api/me/accept-rules', async ({ db, user, body, ip, country }) => {
   return json({ ok: true });
 }, { auth: true });
 
+/* ---- player safety limits ---- */
+
+const BREAK_DAYS = [1, 7, 30, 180];
+
+// no bets or deposits while the player is on a break (withdrawals stay open)
+function breakGate(user) {
+  const until = rowLimits(user).breakUntil;
+  return until
+    ? json({ error: `You are on a break until ${until.slice(0, 16).replace('T', ' ')} UTC. Withdrawals are still open.`, code: 'ON_BREAK' }, 403)
+    : null;
+}
+
+// net loss over the last 24 hours; open bets count as lost until they settle
+async function lossLimitGate(db, user, stake) {
+  const { lossLimit } = rowLimits(user);
+  if (!lossLimit) return null;
+  const r = await db
+    .prepare(`SELECT COALESCE(SUM(amount - payout), 0) AS lost FROM bets
+              WHERE user_id = ? AND status != 'cancelled' AND created_at > datetime('now', '-1 day')`)
+    .bind(user.id)
+    .first();
+  const left = Math.max(0, lossLimit - Math.max(0, r.lost));
+  if (stake <= left) return null;
+  return json({ error: `This bet would pass your daily loss limit of ${lossLimit} coins. You have ${left} left for now.`, code: 'LOSS_LIMIT' }, 403);
+}
+
+// Lowering a limit is instant. Raising or removing one waits 24 hours.
+on('POST', '/api/me/limits', async ({ db, user, body, ip }) => {
+  if (user.role !== 'user') return json({ error: 'Only players have limits' }, 400);
+  const raw = Number(body.lossLimit);
+  if (!Number.isInteger(raw) || raw < 0 || raw > 100_000_000) return json({ error: 'Enter a whole number of coins (0 = no limit)' }, 400);
+  const cur = rowLimits(user).lossLimit;
+  const loosen = cur > 0 && (raw === 0 || raw > cur);
+  await db
+    .prepare(
+      `INSERT INTO player_limits (user_id, loss_limit, next_limit, next_limit_at)
+       VALUES (?1, ?2, ?3, CASE WHEN ?4 = 1 THEN datetime('now', '+1 day') END)
+       ON CONFLICT(user_id) DO UPDATE SET loss_limit = excluded.loss_limit,
+         next_limit = excluded.next_limit, next_limit_at = excluded.next_limit_at`
+    )
+    .bind(user.id, loosen ? cur : raw, loosen ? raw : null, loosen ? 1 : 0)
+    .run();
+  await audit(db, user.username, 'loss_limit_set', user.id, `${raw || 'none'}${loosen ? ' (in 24h)' : ''}`, ip);
+  return json({ ok: true, delayed: loosen });
+}, { auth: true });
+
+// A break can be extended but never shortened by the player.
+on('POST', '/api/me/break', async ({ db, user, body, ip }) => {
+  if (user.role !== 'user') return json({ error: 'Only players can take a break' }, 400);
+  const days = Number(body.days);
+  if (!BREAK_DAYS.includes(days)) return json({ error: 'Choose how long the break should be' }, 400);
+  await db
+    .prepare(
+      `INSERT INTO player_limits (user_id, break_until) VALUES (?1, datetime('now', ?2))
+       ON CONFLICT(user_id) DO UPDATE SET break_until = MAX(COALESCE(break_until, ''), excluded.break_until)`
+    )
+    .bind(user.id, `+${days} days`)
+    .run();
+  await audit(db, user.username, 'break_started', user.id, `${days} day(s)`, ip);
+  return json({ ok: true });
+}, { auth: true });
+
 /* ---- owner: users ---- */
 
 on('POST', '/api/users', async ({ db, body, user: actor, ip }) => {
@@ -837,7 +933,7 @@ const SHOT_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 on('POST', '/api/deposits', async (ctx) => {
   const { db, user, body, ip } = ctx;
   const settings = await loadSettings(db);
-  const bad = suspendedGate(user) || setupGate(user) || geoGate(settings, ctx);
+  const bad = suspendedGate(user) || setupGate(user) || geoGate(settings, ctx) || breakGate(user);
   if (bad) return bad;
   const rl = await rateLimit(db, `dep:${user.id}`, 30, 3600);
   if (!rl.ok) return tooMany(rl);
@@ -1088,7 +1184,7 @@ const INSTANT_GAMES = {
 on('POST', '/api/bets', async (ctx) => {
   const { db, user, body } = ctx;
   const settings = await loadSettings(db);
-  const bad = suspendedGate(user) || setupGate(user) || geoGate(settings, ctx);
+  const bad = suspendedGate(user) || setupGate(user) || geoGate(settings, ctx) || breakGate(user);
   if (bad) return bad;
   const rl = await rateLimit(db, `bet:${user.id}`, 120, 60);
   if (!rl.ok) return tooMany(rl);
@@ -1103,6 +1199,9 @@ on('POST', '/api/bets', async (ctx) => {
   if (!amt || amt <= 0) return json({ error: 'Enter a valid bet amount' }, 400);
   if (amt < settings.minBet) return json({ error: `Minimum bet is ${settings.minBet} coins` }, 400);
   if (amt > settings.maxBet) return json({ error: `Maximum bet is ${settings.maxBet} coins` }, 400);
+
+  const over = await lossLimitGate(db, user, amt);
+  if (over) return over;
 
   const ok = await debit(db, user.id, amt); // stake deducted immediately
   if (!ok) return json({ error: `Not enough coins — deposit first to keep playing.` }, 400);
@@ -1137,32 +1236,52 @@ on('POST', '/api/bets', async (ctx) => {
 
 /* ---- real matches ---- */
 
-on('POST', '/api/matches', async ({ db, body }) => {
+// Betting closes by itself at toss time. Only times with a timezone count; older
+// matches stored a bare local time, which the server cannot place on the clock.
+const tossPassed = (t) => /T.*(Z|[+-]\d\d:\d\d)$/.test(t || '') && Date.parse(t) <= Date.now();
+
+on('POST', '/api/matches', async ({ db, body, user: actor, ip }) => {
   const teamA = clip(body.teamA, 40);
   const teamB = clip(body.teamB, 40);
   if (!teamA || !teamB) return json({ error: 'Enter both team names' }, 400);
   const tossTime = clip(body.tossTime, 60);
+  if (tossPassed(tossTime)) return json({ error: 'The toss time must be in the future' }, 400);
   const note = clip(body.note, 200);
   const id = uid('M_');
   await db
     .prepare(`INSERT INTO matches (id, team_a, team_b, toss_time, note, status) VALUES (?, ?, ?, ?, ?, 'upcoming')`)
     .bind(id, teamA, teamB, tossTime, note)
     .run();
+  await audit(db, actor.username, 'match_created', id, `${teamA} vs ${teamB}`, ip);
   const row = await db.prepare('SELECT * FROM matches WHERE id = ?').bind(id).first();
   return json({ match: rowMatch(row) });
+}, { owner: true });
+
+// Move the toss time, or close betting right now (close: true). Once betting has closed
+// it cannot be reopened, because the real result may already be known.
+on('POST', '/api/matches/:id/time', async ({ db, params, body, user: actor, ip }) => {
+  const match = await db.prepare('SELECT * FROM matches WHERE id = ?').bind(params.id).first();
+  if (!match || match.status !== 'upcoming') return json({ error: 'Match not found or already settled' }, 400);
+  if (tossPassed(match.toss_time)) return json({ error: 'Betting has already closed for this match. Record the result or cancel it.' }, 400);
+  const t = body.close === true ? new Date().toISOString() : clip(body.tossTime, 60);
+  if (body.close !== true && (!/T.*(Z|[+-]\d\d:\d\d)$/.test(t) || !(Date.parse(t) > Date.now())))
+    return json({ error: 'Choose a toss time in the future' }, 400);
+  await db.prepare("UPDATE matches SET toss_time = ? WHERE id = ? AND status = 'upcoming'").bind(t, params.id).run();
+  await audit(db, actor.username, body.close === true ? 'match_betting_closed' : 'match_time_changed', params.id, t, ip);
+  return json({ ok: true });
 }, { owner: true });
 
 on('POST', '/api/matches/:id/bet', async (ctx) => {
   const { db, user, params, body } = ctx;
   const settings = await loadSettings(db);
-  const bad = suspendedGate(user) || setupGate(user) || geoGate(settings, ctx);
+  const bad = suspendedGate(user) || setupGate(user) || geoGate(settings, ctx) || breakGate(user);
   if (bad) return bad;
   const rl = await rateLimit(db, `bet:${user.id}`, 120, 60);
   if (!rl.ok) return tooMany(rl);
 
   const match = await db.prepare('SELECT * FROM matches WHERE id = ?').bind(params.id).first();
   if (!match) return json({ error: 'Match not found' }, 404);
-  if (match.status !== 'upcoming') return json({ error: 'This match is no longer open for bets' }, 400);
+  if (match.status !== 'upcoming' || tossPassed(match.toss_time)) return json({ error: 'This match is no longer open for bets' }, 400);
 
   const pick = String(body.pick || '');
   if (!['heads', 'tails'].includes(pick)) return json({ error: 'Pick Heads or Tails' }, 400);
@@ -1170,6 +1289,9 @@ on('POST', '/api/matches/:id/bet', async (ctx) => {
   if (!amt || amt <= 0) return json({ error: 'Enter a valid bet amount' }, 400);
   if (amt < settings.minBet) return json({ error: `Minimum bet is ${settings.minBet} coins` }, 400);
   if (amt > settings.maxBet) return json({ error: `Maximum bet is ${settings.maxBet} coins` }, 400);
+
+  const over = await lossLimitGate(db, user, amt);
+  if (over) return over;
 
   const ok = await debit(db, user.id, amt); // stake held immediately
   if (!ok) return json({ error: `Not enough coins — deposit first to keep playing.` }, 400);
@@ -1186,8 +1308,8 @@ on('POST', '/api/matches/:id/bet', async (ctx) => {
 
   // the owner may have settled/cancelled the match between our check and the insert;
   // if so, refund this stake atomically (only if it is still pending)
-  const still = await db.prepare('SELECT status FROM matches WHERE id = ?').bind(params.id).first();
-  if (!still || still.status !== 'upcoming') {
+  const still = await db.prepare('SELECT status, toss_time FROM matches WHERE id = ?').bind(params.id).first();
+  if (!still || still.status !== 'upcoming' || tossPassed(still.toss_time)) {
     await db.batch([
       db
         .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM bets WHERE id = ?) = 'pending'`)
@@ -1204,7 +1326,7 @@ on('POST', '/api/matches/:id/bet', async (ctx) => {
 
 // Owner records the REAL toss result -> all pending bets on the match settle
 // automatically at the platform payout rate (95% -> 1.95x total return).
-on('POST', '/api/matches/:id/result', async ({ db, params, body }) => {
+on('POST', '/api/matches/:id/result', async ({ db, params, body, user: actor, ip }) => {
   const result = String(body.result || '');
   if (!['heads', 'tails'].includes(result)) return json({ error: 'Result must be heads or tails' }, 400);
 
@@ -1246,11 +1368,12 @@ on('POST', '/api/matches/:id/result', async ({ db, params, body }) => {
   }
   // D1 batches are transactional; chunk to stay well inside statement limits
   for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
+  await audit(db, actor.username, 'match_settled', params.id, `${result}: ${bets.length} bet(s), ${winners} winner(s)`, ip);
   return json({ ok: true, settled: bets.length, winners });
 }, { owner: true });
 
 // Cancel an upcoming match -> every pending stake is refunded automatically.
-on('POST', '/api/matches/:id/cancel', async ({ db, params }) => {
+on('POST', '/api/matches/:id/cancel', async ({ db, params, user: actor, ip }) => {
   const closed = await db
     .prepare(`UPDATE matches SET status = 'cancelled', settled_at = datetime('now') WHERE id = ? AND status = 'upcoming'`)
     .bind(params.id)
@@ -1277,6 +1400,7 @@ on('POST', '/api/matches/:id/cancel', async ({ db, params }) => {
     );
   }
   for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
+  await audit(db, actor.username, 'match_cancelled', params.id, `${bets.length} refund(s)`, ip);
   return json({ ok: true, refunded: bets.length });
 }, { owner: true });
 
@@ -1293,8 +1417,10 @@ on('PUT', '/api/settings', async ({ db, body, user: actor, ip }) => {
       v = String(Math.min(100, Math.max(50, toInt(v, 1000) || 95)));
     } else if (k === 'blockedCountries' || k === 'allowedCountries') {
       v = parseCountries(v).join(',');
+    } else if (k === 'showSiteName') {
+      v = String(v) === '0' ? '0' : '1';
     } else {
-      v = clip(v, k === 'supportNote' ? 600 : 80);
+      v = clip(v, { supportNote: 600, announcement: 240, supportContact: 120 }[k] || 80);
     }
     patch[k] = v;
   }
@@ -1308,6 +1434,33 @@ on('PUT', '/api/settings', async ({ db, body, user: actor, ip }) => {
   if (stmts.length) await db.batch(stmts);
   await audit(db, actor.username, 'settings_changed', '', Object.keys(patch).join(','), ip);
   return json({ ok: true, settings: await loadSettings(db) });
+}, { owner: true });
+
+// Owner uploads (or removes, with an empty string) the site logo.
+// SVG is refused on purpose: it can carry scripts.
+const MAX_LOGO_CHARS = 400_000;
+
+on('PUT', '/api/logo', async ({ db, body, user: actor, ip }) => {
+  const logo = String(body.logo || '');
+  if (logo.length > MAX_LOGO_CHARS) return json({ error: 'Logo is too large — please use a smaller image' }, 400);
+  if (logo && !SHOT_RE.test(logo)) return json({ error: 'Logo must be a PNG, JPG or WebP image' }, 400);
+  const version = logo ? uid('L_') : '';
+  const put = (k, v) =>
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v);
+  await db.batch([put('siteLogo', logo), put('logoVersion', version)]);
+  await audit(db, actor.username, logo ? 'logo_changed' : 'logo_removed', '', '', ip);
+  return json({ ok: true, logoVersion: version });
+}, { owner: true });
+
+/* ---- owner: activity log ---- */
+
+on('GET', '/api/audit', async ({ db }) => {
+  const { results } = await db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 300').all();
+  return json({
+    entries: (results || []).map((r) => ({
+      id: r.id, at: isoTS(r.at), actor: r.actor, action: r.action, target: r.target, detail: r.detail, ip: r.ip,
+    })),
+  });
 }, { owner: true });
 
 /* ============================ entrypoint ============================ */

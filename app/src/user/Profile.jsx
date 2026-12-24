@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { useDB, fmtCoins, fmtDateTime, changePassword, setWithdrawPassword, passwordProblem, withdrawPassProblem } from '../store/db';
-import { useOutletContext, Link } from 'react-router-dom';
+import { useOutletContext } from 'react-router-dom';
 import { useAuth } from '../store/auth';
 import { useToast } from '../store/toast';
 import { Icon, SectionTitle } from '../components/ui';
+import SafetyLimits from './SafetyLimits';
 
 export default function Profile() {
   const { user } = useOutletContext();
@@ -95,6 +96,8 @@ export default function Profile() {
         )}
       </div>
 
+      <SafetyLimits user={u} />
+
       <SectionTitle icon="lock">Change password</SectionTitle>
       <div className="card">
         <form onSubmit={submit}>
@@ -152,16 +155,6 @@ export default function Profile() {
             Change withdrawal password
           </button>
         </form>
-      </div>
-
-      <SectionTitle icon="shield">Responsible play</SectionTitle>
-      <div className="note-box">
-        <Icon name="shield" size={16} />
-        <span>
-          Betting can be addictive — play within your limits. To set a limit, take a break or self-exclude,
-          contact the owner; it takes effect immediately. Gambling is only for adults in jurisdictions where
-          it is legal. Read the <Link to="/terms" target="_blank">Rules, Terms &amp; Conditions</Link>.
-        </span>
       </div>
 
       <button className="btn btn-ghost btn-block mt16" onClick={logout}>

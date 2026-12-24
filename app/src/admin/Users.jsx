@@ -2,6 +2,17 @@ import React, { useMemo, useState } from 'react';
 import { useDB, fmtCoins, fmtDateTime, createUser, resetPassword, adjustBalance, setUserStatus, getUserStats, needsSetup, resetWithdrawPassword, resetPayoutAccount } from '../store/db';
 import { useToast } from '../store/toast';
 import { Icon, Modal, EmptyState, StatusBadge, CopyBtn, SectionTitle } from '../components/ui';
+import { downloadCSV } from '../store/csv';
+
+const CSV = [
+  ['ID', (r) => r.id],
+  ['Player', (r) => r.username],
+  ['Name', (r) => r.name],
+  ['Balance', (r) => r.balance],
+  ['Status', (r) => r.status],
+  ['Break until', (r) => r.limits?.breakUntil || ''],
+  ['Created', (r) => r.createdAt],
+];
 
 export default function Users() {
   const db = useDB();
@@ -106,9 +117,14 @@ export default function Users() {
           <h2>Users &amp; Balances</h2>
           <div className="sub">All player wallets are visible here. Create accounts and issue temporary passwords.</div>
         </div>
+        <div className="flex">
+        <button className="btn btn-ghost btn-sm" disabled={!db.users.length} onClick={() => downloadCSV('players', CSV, db.users.filter((u) => u.role === 'user'))}>
+          <Icon name="deposit" size={14} /> Export CSV
+        </button>
         <button className="btn btn-gold btn-sm" onClick={() => setCreateOpen(true)}>
           <Icon name="plus" size={14} /> Create user
         </button>
+        </div>
       </div>
 
       <div style={{ position: 'relative', marginBottom: 14 }}>

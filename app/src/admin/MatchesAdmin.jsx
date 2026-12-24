@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useDB, fmtCoins, fmtDateTime, createMatch, setMatchResult, cancelMatch } from '../store/db';
+import { useDB, fmtCoins, fmtDateTime, createMatch, setMatchResult, cancelMatch, changeTossTime, isMatchOpen } from '../store/db';
 import { useToast } from '../store/toast';
 import { Icon, Modal, EmptyState, SectionTitle } from '../components/ui';
 
@@ -106,7 +106,7 @@ export default function MatchesAdmin() {
           </div>
           <div className="form-row">
             <div className="field">
-              <label className="label">Toss time (shown to players)</label>
+              <label className="label">Toss time (betting closes automatically)</label>
               <input
                 className="input"
                 type="datetime-local"
@@ -128,7 +128,7 @@ export default function MatchesAdmin() {
 
       {/* open matches */}
       <SectionTitle icon="clock">
-        Open for betting {open.length > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>{open.length}</span>}
+        Waiting for the toss {open.length > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>{open.length}</span>}
       </SectionTitle>
       {open.length === 0 ? (
         <EmptyState icon="flag" title="No open matches" sub="Add a match above. Players bet on Heads/Tails of the real toss." />
@@ -223,6 +223,22 @@ export default function MatchesAdmin() {
 }
 
 function OpenMatch({ match, bets, payoutRate, onSettle, onCancel }) {
+  const toast = useToast();
+  const [newTime, setNewTime] = useState('');
+  const [closing, setClosing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const betting = isMatchOpen(match);
+
+  const change = async (opts, msg) => {
+    setBusy(true);
+    const res = await changeTossTime(match.id, opts);
+    setBusy(false);
+    setClosing(false);
+    if (res.error) return toast.error(res.error);
+    setNewTime('');
+    toast.success(msg);
+  };
+
   const pending = bets.filter((b) => b.status === 'pending');
   const staked = pending.reduce((t, b) => t + b.amount, 0);
   const heads = pending.filter((b) => b.choice === 'heads').length;
@@ -238,6 +254,7 @@ function OpenMatch({ match, bets, payoutRate, onSettle, onCancel }) {
         </div>
         <div className="match-meta">
           <Icon name="clock" size={13} /> {match.tossTime ? fmtDateTime(match.tossTime) : 'toss time TBC'}
+          <span className={`badge ${betting ? 'badge-green' : 'badge-warn'}`}>{betting ? 'Betting open' : 'Betting closed, record the result'}</span>
         </div>
         {match.note && <div className="match-note">{match.note}</div>}
       </div>
@@ -260,6 +277,27 @@ function OpenMatch({ match, bets, payoutRate, onSettle, onCancel }) {
           <div className="stat-l">On TAILS</div>
         </div>
       </div>
+
+      {betting && (
+        <div className="toss-time-row">
+          <input className="input" type="datetime-local" aria-label="New toss time" value={newTime} onChange={(e) => setNewTime(e.target.value)} />
+          <button className="btn btn-ghost btn-sm" disabled={busy || !newTime} onClick={() => change({ tossTime: newTime }, 'Toss time updated')}>
+            Move toss time
+          </button>
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setClosing(true)}>
+            <Icon name="lock" size={13} /> Close betting now
+          </button>
+        </div>
+      )}
+      <Modal open={closing} onClose={() => setClosing(false)} title="Close betting now?">
+        <p className="logo-help">
+          No one can bet on {match.teamA} vs {match.teamB} after this, and it cannot be reopened. Bets already placed stay in play.
+        </p>
+        <div className="modal-foot" style={{ padding: '0 0 14px' }}>
+          <button className="btn btn-ghost" onClick={() => setClosing(false)}>Keep open</button>
+          <button className="btn btn-gold" disabled={busy} onClick={() => change({ close: true }, 'Betting closed')}>Close betting</button>
+        </div>
+      </Modal>
 
       <div className="row-actions" style={{ padding: '14px 16px 16px' }}>
         <button className="btn btn-gold btn-sm" onClick={() => onSettle({ match, result: 'heads' })}>

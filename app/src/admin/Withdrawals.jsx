@@ -2,6 +2,18 @@ import React, { useState } from 'react';
 import { useDB, fmtCoins, fmtDateTime, approveWithdrawal, rejectWithdrawal } from '../store/db';
 import { useToast } from '../store/toast';
 import { Icon, Modal, EmptyState, StatusBadge, CopyBtn, SectionTitle } from '../components/ui';
+import { downloadCSV } from '../store/csv';
+
+const CSV = [
+  ['ID', (r) => r.id],
+  ['Time', (r) => r.createdAt],
+  ['Player', (r) => r.username],
+  ['Account name', (r) => r.accountName],
+  ['Amount', (r) => r.amount],
+  ['Method', (r) => r.method],
+  ['Status', (r) => r.status],
+  ['Note', (r) => r.note],
+];
 
 export default function Withdrawals() {
   const db = useDB();
@@ -64,7 +76,12 @@ export default function Withdrawals() {
           <h2>Withdrawal Payouts</h2>
           <div className="sub">Coins were already held from wallets. Pay out and mark as paid, or reject to refund.</div>
         </div>
+        <div className="flex">
         {pending.length > 0 && <span className="badge badge-warn">{pending.length} pending</span>}
+        <button className="btn btn-ghost btn-sm" disabled={!db.withdrawals.length} onClick={() => downloadCSV('withdrawals', CSV, db.withdrawals)}>
+          <Icon name="deposit" size={14} /> Export CSV
+        </button>
+        </div>
       </div>
 
       {pending.length === 0 ? (

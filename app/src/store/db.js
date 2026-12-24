@@ -187,7 +187,21 @@ function defaultSettings() {
     payoutRate: 95,
     blockedCountries: '',
     allowedCountries: '',
+    tagline: '',
+    announcement: '',
+    supportContact: '',
+    showSiteName: '1',
+    siteLogo: '',
+    logoVersion: '',
   };
+}
+
+// signed-out state: keep the branding, drop everything private (payment details included)
+function signedOut(prev) {
+  const { siteName, tagline, supportContact, showSiteName, siteLogo, logoVersion, payoutRate } = prev.settings;
+  const empty = cloudEmpty();
+  Object.assign(empty.settings, { siteName, tagline, supportContact, showSiteName, siteLogo, logoVersion, payoutRate });
+  return empty;
 }
 
 function cloudEmpty() {
@@ -271,6 +285,32 @@ function mutate(fn) {
   notify();
 }
 
+/* The logo image is fetched only when its version changes, and kept in localStorage
+   so it shows on the first paint next time. */
+const LOGO_KEY = 'tossking_logo_v1';
+let logoCache = { version: '', data: '' };
+if (MODE === 'cloud') {
+  try { logoCache = JSON.parse(localStorage.getItem(LOGO_KEY)) || logoCache; } catch { /* no cache */ }
+}
+
+async function syncLogo() {
+  const want = db.settings.logoVersion || '';
+  if (want && logoCache.version !== want) {
+    try {
+      const r = await callAPI('GET', '/api/logo');
+      logoCache = { version: r.logoVersion, data: r.logo };
+      try { localStorage.setItem(LOGO_KEY, JSON.stringify(logoCache)); } catch { /* storage full */ }
+    } catch {
+      return; // keep the current logo; the next poll retries
+    }
+  }
+  const siteLogo = want ? logoCache.data : '';
+  if (db.settings.siteLogo !== siteLogo) {
+    db = { ...db, settings: { ...db.settings, siteLogo } };
+    notify();
+  }
+}
+
 function applyState(state) {
   db = {
     seededAt: null,
@@ -280,7 +320,7 @@ function applyState(state) {
     bets: state.bets || [],
     adjustments: state.adjustments || [],
     matches: state.matches || [],
-    settings: { ...defaultSettings(), ...(state.settings || {}) },
+    settings: { ...defaultSettings(), siteLogo: db.settings.siteLogo, ...(state.settings || {}) },
     me: state.me || null, // the logged-in account (owner is NOT part of `users`)
   };
   if (state.me) {
@@ -322,6 +362,7 @@ export async function refresh() {
   try {
     const state = await callAPI('GET', '/api/state');
     applyState(state);
+    await syncLogo();
   } catch (e) {
     if (e.status === 401) await hardLogout();
   }
@@ -330,7 +371,7 @@ export async function refresh() {
 async function hardLogout() {
   setToken(null);
   setSession(null);
-  db = cloudEmpty();
+  db = signedOut(db);
   notify();
 }
 
@@ -364,7 +405,7 @@ export async function serverLogout() {
   // clear local state immediately so the UI logs out at once, then revoke server-side
   const oldToken = token;
   setToken(null);
-  db = cloudEmpty();
+  db = signedOut(db);
   notify();
   if (!oldToken) return;
   try {
@@ -683,6 +724,11 @@ export async function placeBet(userId, gameId, choiceId, amount) {
         };
         return;
       }
+      const limited = limitProblem(d, u, amt);
+      if (limited) {
+        result = { error: limited };
+        return;
+      }
       const game = GAMES[gameId];
       if (!game || !game.options.some((o) => o.id === choiceId)) {
         result = { error: 'Pick a side first' };
@@ -727,7 +773,35 @@ export async function placeBet(userId, gameId, choiceId, amount) {
 
 /* ================= real matches ================= */
 
-export async function createMatch({ teamA, teamB, tossTime, note }) {
+// Betting closes by itself at toss time (only times with a timezone count, same as the server)
+export const tossPassed = (t) => /T.*(Z|[+-]\d\d:\d\d)$/.test(t || '') && Date.parse(t) <= Date.now();
+export const isMatchOpen = (m) => m.status === 'upcoming' && !tossPassed(m.tossTime);
+
+// <input type="datetime-local"> has no timezone; pin it to the owner's clock
+const toISO = (t) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : '');
+
+export async function changeTossTime(matchId, { tossTime, close = false }) {
+  const t = close ? nowISO() : toISO(tossTime);
+  if (!t || (!close && tossPassed(t))) return { error: 'Choose a toss time in the future' };
+  if (MODE === 'local') {
+    let out;
+    mutate((d) => {
+      const m = d.matches.find((x) => x.id === matchId);
+      if (!m || !isMatchOpen(m)) {
+        out = { error: 'Betting has already closed for this match. Record the result or cancel it.' };
+        return;
+      }
+      m.tossTime = t;
+      out = { ok: true };
+    });
+    return out;
+  }
+  return act('POST', `/api/matches/${encodeURIComponent(matchId)}/time`, { tossTime: t, close });
+}
+
+export async function createMatch({ teamA, teamB, tossTime: localTime, note }) {
+  const tossTime = toISO(localTime);
+  if (tossPassed(tossTime)) return { error: 'The toss time must be in the future' };
   if (MODE === 'local') {
     let result;
     mutate((d) => {
@@ -774,7 +848,7 @@ export async function placeMatchBet(userId, matchId, pick, amount) {
         result = { error: 'Match not found' };
         return;
       }
-      if (m.status !== 'upcoming') {
+      if (!isMatchOpen(m)) {
         result = { error: 'This match is no longer open for bets' };
         return;
       }
@@ -796,6 +870,11 @@ export async function placeMatchBet(userId, matchId, pick, amount) {
         result = {
           error: `Not enough coins. Your balance is ${fmtCoins(u.balance)} — deposit first to keep playing.`,
         };
+        return;
+      }
+      const limited = limitProblem(d, u, amt);
+      if (limited) {
+        result = { error: limited };
         return;
       }
       if (!['heads', 'tails'].includes(pick)) {
@@ -924,6 +1003,11 @@ export async function requestDeposit(userId, { amount, txnRef, screenshot, payer
       const u = d.users.find((x) => x.id === userId);
       if (!u) {
         result = { error: 'Session expired' };
+        return;
+      }
+      const limited = limitProblem(d, u);
+      if (limited) {
+        result = { error: limited };
         return;
       }
       const s = d.settings;
@@ -1201,6 +1285,87 @@ export async function saveSettings(patch) {
   return act('PUT', '/api/settings', patch);
 }
 
+// logo: PNG/JPG/WebP data URL, or '' to go back to the built-in logo
+export async function saveLogo(logo) {
+  if (MODE === 'local') {
+    mutate((d) => { d.settings.siteLogo = logo; });
+    return { ok: true };
+  }
+  return act('PUT', '/api/logo', { logo });
+}
+
+// owner activity log; the demo keeps none, so it returns null there
+export async function fetchAudit() {
+  if (MODE === 'local') return null;
+  return (await callAPI('GET', '/api/audit')).entries;
+}
+
+/* ================= player safety limits ================= */
+
+export function getLimits(u) {
+  const l = u?.limits || {};
+  const due = l.nextLimitAt && Date.parse(l.nextLimitAt) <= Date.now();
+  return {
+    lossLimit: (due ? l.nextLimit : l.lossLimit) || 0,
+    nextLimit: l.nextLimitAt && !due ? l.nextLimit || 0 : null,
+    nextLimitAt: due ? null : l.nextLimitAt || null,
+    breakUntil: l.breakUntil && Date.parse(l.breakUntil) > Date.now() ? l.breakUntil : null,
+  };
+}
+
+// net loss over the last 24 hours; open bets count as lost until they settle
+export function lostToday(dbx, userId) {
+  const since = Date.now() - 24 * 3600 * 1000;
+  const net = dbx.bets
+    .filter((b) => b.userId === userId && b.status !== 'cancelled' && Date.parse(b.createdAt) > since)
+    .reduce((t, b) => t + b.amount - b.payout, 0);
+  return Math.max(0, net);
+}
+
+// demo-mode twin of the server's break / loss-limit checks
+function limitProblem(d, u, stake = 0) {
+  const l = getLimits(u);
+  if (l.breakUntil) return `You are on a break until ${fmtDateTime(l.breakUntil)}. Withdrawals are still open.`;
+  if (stake && l.lossLimit) {
+    const left = Math.max(0, l.lossLimit - lostToday(d, u.id));
+    if (stake > left) return `This bet would pass your daily loss limit of ${l.lossLimit} coins. You have ${left} left for now.`;
+  }
+  return '';
+}
+
+export async function setLossLimit(userId, lossLimit) {
+  if (!Number.isInteger(lossLimit) || lossLimit < 0) return { error: 'Enter a whole number of coins (0 = no limit)' };
+  if (MODE === 'local') {
+    let delayed = false;
+    mutate((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      const cur = getLimits(u);
+      delayed = cur.lossLimit > 0 && (lossLimit === 0 || lossLimit > cur.lossLimit);
+      u.limits = {
+        breakUntil: cur.breakUntil,
+        lossLimit: delayed ? cur.lossLimit : lossLimit,
+        nextLimit: delayed ? lossLimit : null,
+        nextLimitAt: delayed ? new Date(Date.now() + 24 * 3600 * 1000).toISOString() : null,
+      };
+    });
+    return { ok: true, delayed };
+  }
+  return act('POST', '/api/me/limits', { lossLimit });
+}
+
+export async function startBreak(userId, days) {
+  if (MODE === 'local') {
+    mutate((d) => {
+      const u = d.users.find((x) => x.id === userId);
+      const cur = getLimits(u);
+      const until = new Date(Date.now() + days * 24 * 3600 * 1000).toISOString();
+      u.limits = { ...cur, breakUntil: cur.breakUntil > until ? cur.breakUntil : until };
+    });
+    return { ok: true };
+  }
+  return act('POST', '/api/me/break', { days });
+}
+
 export function resetAllData() {
   if (MODE !== 'local') return;
   db = seedDB();
@@ -1313,6 +1478,7 @@ if (MODE === 'cloud') {
         if (r && r.settings) {
           db = { ...db, settings: { ...db.settings, ...r.settings } };
           notify();
+          return syncLogo();
         }
       })
       .catch(() => {

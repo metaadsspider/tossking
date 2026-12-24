@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, Outlet, Link } from 'react-router-dom';
-import { useDB, fmtCoins } from '../store/db';
+import { useDB, fmtCoins, fmtDateTime, getLimits } from '../store/db';
 import { useAuth } from '../store/auth';
 import { Icon, Logo } from '../components/ui';
 
@@ -17,6 +17,7 @@ export default function UserLayout() {
   const db = useDB();
   const { user, logout } = useAuth();
   const u = db.users.find((x) => x.id === user.id) || user;
+  const { breakUntil } = getLimits(u);
 
   return (
     <div className="user-shell">
@@ -56,6 +57,18 @@ export default function UserLayout() {
       )}
 
       <main className="user-body">
+        {db.settings.announcement && (
+          <div className="announce" role="status">
+            <Icon name="info" size={16} />
+            <span>{db.settings.announcement}</span>
+          </div>
+        )}
+        {breakUntil && (
+          <div className="note-box mb12">
+            <Icon name="clock" size={15} />
+            <span>You are on a break until <b>{fmtDateTime(breakUntil)}</b>. Bets and deposits are paused; withdrawals are open.</span>
+          </div>
+        )}
         <Outlet context={{ user: u }} />
       </main>
 

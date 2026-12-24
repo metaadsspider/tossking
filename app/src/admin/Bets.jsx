@@ -2,6 +2,19 @@ import React, { useMemo, useState } from 'react';
 import { useDB, fmtCoins, fmtDateTime } from '../store/db';
 import { Icon, EmptyState } from '../components/ui';
 import { BetBadge } from '../user/Play';
+import { downloadCSV } from '../store/csv';
+
+const CSV = [
+  ['ID', (r) => r.id],
+  ['Time', (r) => r.createdAt],
+  ['Player', (r) => r.username],
+  ['Game', (r) => r.gameName],
+  ['Pick', (r) => r.choiceLabel],
+  ['Result', (r) => r.resultLabel],
+  ['Stake', (r) => r.amount],
+  ['Payout', (r) => r.payout],
+  ['Status', (r) => r.status],
+];
 
 export default function Bets() {
   const db = useDB();
@@ -43,6 +56,9 @@ export default function Bets() {
           <h2>All Bets</h2>
           <div className="sub">Every bet is settled automatically — wins pay at the platform payout rate, losses deduct the stake.</div>
         </div>
+        <button className="btn btn-ghost btn-sm" disabled={!filtered.length} onClick={() => downloadCSV('bets', CSV, filtered)}>
+          <Icon name="deposit" size={14} /> Export CSV
+        </button>
       </div>
 
       <div className="stats" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>

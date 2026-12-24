@@ -4,6 +4,7 @@ import { useDB, login, MODE } from '../store/db';
 import { useAuth } from '../store/auth';
 import { useToast } from '../store/toast';
 import { Icon, Logo } from '../components/ui';
+import SupportLink from '../components/SupportLink';
 
 export default function Login() {
   const db = useDB();
@@ -50,12 +51,17 @@ export default function Login() {
   };
 
   return (
-    <div className="login-wrap">
+    <div className="login-wrap login-split">
+      <aside className="login-hero" aria-hidden="true">
+        <div className="hero-coin"><span>H</span></div>
+        <p className="hero-line">{db.settings.tagline || 'Call the toss.'}</p>
+      </aside>
+      <div className="login-main">
       <div className="login-card">
         <div className="login-head">
-          <Logo size={52} withText={false} />
+          <Logo size={60} withText={false} />
           <h1 style={{ fontSize: 24, marginTop: 10 }}>{siteName}</h1>
-          <div className="login-tag">Toss. Win. Withdraw — 95% payout on every win.</div>
+          <div className="login-tag">{db.settings.tagline || 'Call the toss.'}</div>
           <div style={{ marginTop: 10 }}>
             <span className="age-pill">
               <Icon name="shield" size={12} /> 18+ ONLY · PLAY RESPONSIBLY
@@ -115,7 +121,7 @@ export default function Login() {
           )}
 
           <button className="btn btn-gold btn-lg btn-block" disabled={busy}>
-            {busy ? <span className="spinner" /> : <Icon name="logout" size={16} />}
+            {busy ? <span className="spinner" /> : <Icon name="lock" size={16} />}
             {busy ? 'Checking…' : 'Login'}
           </button>
         </form>
@@ -162,10 +168,15 @@ export default function Login() {
         </div>
       </div>
 
+      {db.settings.supportContact && (
+        <div className="login-support">Need help? <SupportLink value={db.settings.supportContact} /></div>
+      )}
+
       <div style={{ fontSize: 11.5, color: 'var(--faint)', textAlign: 'center', maxWidth: 400, lineHeight: 1.6 }}>
         Betting involves financial risk and can be addictive. This service is strictly for users in
         jurisdictions where online gambling is legal. If betting is prohibited where you live, you must not
         use this platform.
+      </div>
       </div>
     </div>
   );

@@ -7,7 +7,7 @@ compatibility_date = "2025-01-01"
 # After your site is live, lock it to your real domain, e.g. "https://tossking.vercel.app"
 # (comma-separate multiple origins if needed) and re-run `wrangler deploy`.
 [vars]
-ALLOWED_ORIGIN = "https://tosskingbook.vercel.app/"
+ALLOWED_ORIGIN = "https://tosskingbook.vercel.app"
 
 # ---------------------------------------------------------------
 # D1 database binding.

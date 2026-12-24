@@ -1,10 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { useDB, fmtCoins, fmtDateTime, placeMatchBet } from '../store/db';
+import { useDB, fmtCoins, fmtDateTime, placeMatchBet, isMatchOpen } from '../store/db';
 import { useToast } from '../store/toast';
 import { Icon, EmptyState, SectionTitle, Badge } from '../components/ui';
 
 const QUICK = [50, 100, 200, 500];
+
+// "2d 4h" / "3h 12m" / "4:09" until toss time
+function countdown(iso, now) {
+  const s = Math.floor((Date.parse(iso) - now) / 1000);
+  if (!(s > 0)) return '';
+  const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
 
 export default function Matches() {
   const { user } = useOutletContext();
@@ -31,7 +41,7 @@ export default function Matches() {
       </div>
 
       <SectionTitle icon="flag">
-        Open for bets {upcoming.length > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>{upcoming.length} match{upcoming.length === 1 ? '' : 'es'}</span>}
+        Upcoming tosses {upcoming.length > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>{upcoming.length} match{upcoming.length === 1 ? '' : 'es'}</span>}
       </SectionTitle>
 
       {upcoming.length === 0 ? (
@@ -97,6 +107,13 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
   const [pick, setPick] = useState('');
   const [amount, setAmount] = useState('100');
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const iv = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, []);
+  const open = isMatchOpen(match);
+  const left = open ? countdown(match.tossTime, now) : '';
 
   const amt = Math.floor(Number(amount) || 0);
   const mult = 1 + settings.payoutRate / 100;
@@ -131,6 +148,8 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
         </div>
         <div className="match-meta">
           <Icon name="clock" size={13} /> Toss: {match.tossTime ? fmtDateTime(match.tossTime) : 'time to be confirmed'}
+          {left && <span className="countdown">Closes in <b>{left}</b></span>}
+          {!open && <span className="badge badge-warn">Betting closed</span>}
         </div>
         {match.note && <div className="match-note">{match.note}</div>}
       </div>
@@ -150,7 +169,8 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
         </div>
       )}
 
-      <div style={{ padding: '0 16px 16px' }}>
+      {!open && <div className="match-closed">Waiting for the toss result.</div>}
+      {open && <div style={{ padding: '0 16px 16px' }}>
         <div className="choice-row" style={{ marginBottom: 12 }}>
           <button className={`choice-btn ${pick === 'heads' ? 'sel-heads' : ''}`} onClick={() => setPick('heads')}>
             <span className="choice-coin h">H</span>
@@ -194,7 +214,7 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
             <b>+{fmtCoins(potential)}</b>
           </div>
         ) : (
-          <div className="payout-preview" style={{ borderColor: 'var(--line)', background: 'rgba(148,170,210,0.05)', color: 'var(--muted)' }}>
+          <div className="payout-preview" style={{ borderColor: 'var(--line)', background: 'rgba(160,205,184,0.05)', color: 'var(--muted)' }}>
             <span>Pick the toss side &amp; enter the amount</span>
             <b>{settings.payoutRate}% payout</b>
           </div>
@@ -214,7 +234,7 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
           Your stake is held immediately and settles automatically the moment the owner records the real toss
           result.
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
