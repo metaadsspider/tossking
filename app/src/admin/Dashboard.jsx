@@ -39,7 +39,6 @@ export default function Dashboard() {
   const today = stats?.days[6];
   const show = (v, sign) => (stats ? `${sign && v > 0 ? '+' : ''}${fmtCoins(v)}` : '…');
   const recentBets = db.bets.slice(0, 6);
-  const recentAdj = db.adjustments.slice(0, 5);
 
   return (
     <div>
@@ -55,7 +54,7 @@ export default function Dashboard() {
         <div className="note-box red mb12"><Icon name="alert" size={15} /><span>Could not load today's figures. They will retry by themselves.</span></div>
       )}
 
-      <div className="stats">
+      <div className="stats stats-4">
         <StatCard icon="trophy" label="Profit today" value={show(today?.profit, true)} tone={today?.profit < 0 ? 'stat-red' : 'stat-green'} />
         <StatCard icon="coin" label="Coins bet today" value={show(today?.staked)} sub={today ? `${today.bets} bet${today.bets === 1 ? '' : 's'}` : ''} />
         <StatCard icon="user" label="Players who bet today" value={show(today?.players)} sub={`of ${players.length}`} tone="stat-blue" />
@@ -126,23 +125,6 @@ export default function Dashboard() {
             </tbody>
           </table>
         </div>
-      )}
-
-      {recentAdj.length > 0 && (
-        <>
-          <SectionTitle icon="sliders">Coins you added or removed</SectionTitle>
-          <div className="rows">
-            {recentAdj.map((a) => (
-              <div className="row-card" key={a.id}>
-                <div className="row-main">
-                  <div className="row-title">@{a.username}</div>
-                  <div className="row-sub">{a.note} · {fmtDateTime(a.createdAt)} · balance {fmtCoins(a.balanceAfter)}</div>
-                </div>
-                <span className={`row-amt ${a.delta > 0 ? 'text-win' : 'text-lose'}`}>{a.delta > 0 ? '+' : ''}{fmtCoins(a.delta)}</span>
-              </div>
-            ))}
-          </div>
-        </>
       )}
     </div>
   );

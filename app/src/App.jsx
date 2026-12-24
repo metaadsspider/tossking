@@ -20,7 +20,6 @@ import AdminDeposits from './admin/Deposits';
 import AdminWithdrawals from './admin/Withdrawals';
 import AdminBets from './admin/Bets';
 import AdminSettings from './admin/Settings';
-import Activity from './admin/Activity';
 import Branding from './components/Branding';
 
 function BootGate({ children }) {
@@ -108,9 +107,6 @@ export default function App() {
         </Route>
         <Route path="/admin/bets" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<AdminBets />} />
-        </Route>
-        <Route path="/admin/activity" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
-          <Route index element={<Activity />} />
         </Route>
         <Route path="/admin/settings" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<AdminSettings />} />

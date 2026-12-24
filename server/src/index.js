@@ -862,6 +862,37 @@ on('POST', '/api/users', async ({ db, body, user: actor, ip }) => {
   return json({ user: safeUser(row), tempPassword });
 }, { owner: true });
 
+// Totals for every player, counted in the database (the app only holds the newest bets)
+on('GET', '/api/users/totals', async ({ db }) => {
+  const [bets, deps, wds] = await db.batch([
+    db.prepare(`SELECT user_id, COUNT(*) AS bets, SUM(status IN ('won', 'lost')) AS settled, SUM(status = 'won') AS won,
+                SUM(CASE WHEN status IN ('won', 'lost') THEN payout - amount ELSE 0 END) AS net
+                FROM bets WHERE status != 'cancelled' GROUP BY user_id`),
+    db.prepare("SELECT user_id, SUM(coins_added) AS total FROM deposits WHERE status = 'approved' GROUP BY user_id"),
+    db.prepare("SELECT user_id, SUM(amount) AS total FROM withdrawals WHERE status = 'approved' GROUP BY user_id"),
+  ]);
+  const totals = {};
+  const of = (id) => (totals[id] ||= { bets: 0, settled: 0, won: 0, net: 0, deposited: 0, withdrawn: 0 });
+  for (const { user_id: id, ...b } of bets.results) Object.assign(of(id), b);
+  for (const d of deps.results) of(d.user_id).deposited = d.total;
+  for (const w of wds.results) of(w.user_id).withdrawn = w.total;
+  return json({ totals });
+}, { owner: true });
+
+on('GET', '/api/users/:id/history', async ({ db, params }) => {
+  const id = params.id;
+  const [bets, deps, wds, adjs] = await db.batch([
+    db.prepare('SELECT * FROM bets WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(id),
+    db.prepare(`SELECT ${DEPOSIT_COLS} FROM deposits d LEFT JOIN deposit_extra e ON e.deposit_id = d.id WHERE d.user_id = ? ORDER BY d.created_at DESC LIMIT 100`).bind(id),
+    db.prepare('SELECT * FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(id),
+    db.prepare('SELECT * FROM adjustments WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(id),
+  ]);
+  return json({
+    bets: bets.results.map(rowBet), deposits: deps.results.map(rowDeposit),
+    withdrawals: wds.results.map(rowWithdrawal), adjustments: adjs.results.map(rowAdjustment),
+  });
+}, { owner: true });
+
 on('POST', '/api/users/:id/password-reset', async ({ db, params, user: actor, ip }) => {
   const target = await db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user'").bind(params.id).first();
   if (!target) return json({ error: 'User not found' }, 404);
@@ -1527,17 +1558,6 @@ on('GET', '/api/stats', async ({ db }) => {
     };
   });
   return json({ days, totals: totals.results[0] });
-}, { owner: true });
-
-/* ---- owner: activity log ---- */
-
-on('GET', '/api/audit', async ({ db }) => {
-  const { results } = await db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT 300').all();
-  return json({
-    entries: (results || []).map((r) => ({
-      id: r.id, at: isoTS(r.at), actor: r.actor, action: r.action, target: r.target, detail: r.detail, ip: r.ip,
-    })),
-  });
 }, { owner: true });
 
 /* ============================ entrypoint ============================ */

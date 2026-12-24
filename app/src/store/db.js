@@ -1356,12 +1356,6 @@ export async function saveLogo(logo) {
   return act('PUT', '/api/logo', { logo });
 }
 
-// owner activity log; the demo keeps none, so it returns null there
-export async function fetchAudit() {
-  if (MODE === 'local') return null;
-  return (await callAPI('GET', '/api/audit')).entries;
-}
-
 // dashboard figures (demo twin of GET /api/stats)
 export async function fetchStats() {
   if (MODE === 'cloud') return callAPI('GET', '/api/stats');
@@ -1384,6 +1378,27 @@ export async function fetchStats() {
     days,
     totals: { profit: sum(settled, (x) => x.amount - x.payout), bets: settled.length, deposits: sum(deps, (x) => x.coinsAdded), withdrawals: sum(wds, (x) => x.amount) },
   };
+}
+
+// per-player totals for the owner (demo twin of GET /api/users/totals)
+export async function fetchPlayerTotals() {
+  if (MODE === 'cloud') return (await callAPI('GET', '/api/users/totals')).totals;
+  const sum = (list, f) => list.reduce((t, x) => t + f(x), 0);
+  return Object.fromEntries(db.users.filter((u) => u.role === 'user').map((u) => {
+    const s = getUserStats(db, u.id);
+    const mine = (list) => list.filter((x) => x.userId === u.id && x.status === 'approved');
+    return [u.id, {
+      bets: s.count, settled: s.settled, won: s.wins, net: s.net,
+      deposited: sum(mine(db.deposits), (d) => d.coinsAdded), withdrawn: sum(mine(db.withdrawals), (w) => w.amount),
+    }];
+  }));
+}
+
+// one player's newest bets, payments and coin changes (GET /api/users/:id/history)
+export async function fetchPlayerHistory(userId) {
+  if (MODE === 'cloud') return callAPI('GET', `/api/users/${encodeURIComponent(userId)}/history`);
+  const mine = (list) => list.filter((x) => x.userId === userId).slice(0, 100);
+  return { bets: mine(db.bets), deposits: mine(db.deposits), withdrawals: mine(db.withdrawals), adjustments: mine(db.adjustments) };
 }
 
 /* ================= player safety limits ================= */

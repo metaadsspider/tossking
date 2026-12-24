@@ -11,7 +11,6 @@ const LINKS = [
   { to: '/admin/deposits', icon: 'deposit', label: 'Deposits', badge: (db) => db.deposits.filter((d) => d.status === 'pending').length },
   { to: '/admin/withdrawals', icon: 'withdraw', label: 'Withdrawals', badge: (db) => db.withdrawals.filter((w) => w.status === 'pending').length },
   { to: '/admin/bets', icon: 'list', label: 'All Bets' },
-  { to: '/admin/activity', icon: 'history', label: 'Activity Log' },
   { to: '/admin/settings', icon: 'sliders', label: 'Logo & Settings' },
 ];
 

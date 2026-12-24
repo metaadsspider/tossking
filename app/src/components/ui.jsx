@@ -284,7 +284,7 @@ export function StatCard({ icon, label, value, tone = '', sub }) {
   );
 }
 
-export function CopyBtn({ text, label }) {
+export function CopyBtn({ text, label, big = false }) {
   const toast = useToast();
   const [done, setDone] = useState(false);
   const copy = async () => {
@@ -302,8 +302,15 @@ export function CopyBtn({ text, label }) {
     toast.success(label ? `${label} copied` : 'Copied');
     setTimeout(() => setDone(false), 1200);
   };
+  if (big) {
+    return (
+      <button type="button" className="btn btn-gold" onClick={copy}>
+        <Icon name={done ? 'check' : 'copy'} size={14} /> Copy {String(label || '').toLowerCase()}
+      </button>
+    );
+  }
   return (
-    <button type="button" className="copy-btn" onClick={copy} title="Copy">
+    <button type="button" className="copy-btn" onClick={copy} title="Copy" aria-label={`Copy ${label || ''}`}>
       <Icon name={done ? 'check' : 'copy'} size={14} />
     </button>
   );
