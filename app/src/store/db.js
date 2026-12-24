@@ -845,6 +845,7 @@ export async function changeTossTime(matchId, { tossTime, close = false }) {
 
 export async function createMatch({ teamA, teamB, tossTime: localTime, note }) {
   const tossTime = toISO(localTime);
+  if (!tossTime) return { error: 'Set the toss time, so betting closes by itself' };
   if (tossPassed(tossTime)) return { error: 'The toss time must be in the future' };
   if (MODE === 'local') {
     let result;

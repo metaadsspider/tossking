@@ -48,7 +48,7 @@ export default function Welcome() {
 
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === 'owner') return <Navigate to="/admin" replace />;
-  if (!needsSetup(user)) return <Navigate to="/play" replace />;
+  if (!needsSetup(user)) return <Navigate to="/matches" replace />;
 
   // the step is derived from the account, so it always matches what the server expects
   const step = user.mustChangePass ? 'password' : !user.hasWithdrawPass ? 'withdraw' : 'rules';
@@ -90,7 +90,7 @@ export default function Welcome() {
     e.preventDefault();
     if (!agree || !age || !country) return toast.error('Please tick all three confirmations');
     if (await run(() => acceptRules(user.id, { accept: agree, confirmAge: age, confirmCountry: country }), 'Welcome aboard!')) {
-      navigate('/play', { replace: true });
+      navigate('/matches', { replace: true });
     }
   };
 

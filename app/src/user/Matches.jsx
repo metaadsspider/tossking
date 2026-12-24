@@ -26,7 +26,10 @@ export default function Matches() {
   const u = db.users.find((x) => x.id === user.id) || user;
   const myBets = db.bets.filter((b) => b.userId === user.id && b.game === 'match');
 
-  const upcoming = db.matches.filter((m) => m.status === 'upcoming');
+  // open matches first, soonest toss at the top
+  const upcoming = db.matches
+    .filter((m) => m.status === 'upcoming')
+    .sort((x, y) => isMatchOpen(y) - isMatchOpen(x) || (tossMs(x.tossTime) || Infinity) - (tossMs(y.tossTime) || Infinity) || 0);
   const finished = db.matches.filter((m) => m.status !== 'upcoming');
 
   return (

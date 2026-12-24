@@ -1,20 +1,14 @@
-import React, { useRef, useState } from 'react';
-import { useDB, fmtCoins, fmtDateTime, createMatch, setMatchResult, cancelMatch, changeTossTime, isMatchOpen, teamName, teamKey, saveTeamLogo } from '../store/db';
+import React, { useState } from 'react';
+import { useDB, fmtCoins, fmtDateTime, setMatchResult, cancelMatch, changeTossTime, isMatchOpen, teamName, tossMs } from '../store/db';
 import { useToast } from '../store/toast';
-import { Icon, Modal, EmptyState, SectionTitle } from '../components/ui';
+import { Icon, Modal, EmptyState, SectionTitle, StatCard } from '../components/ui';
 import TeamLogo from '../components/TeamLogo';
-import { LOGO_TYPES, prepareLogo } from '../store/image';
+import TeamLogoEdit from './TeamLogoEdit';
+import AddMatch from './AddMatch';
 
 export default function MatchesAdmin() {
   const db = useDB();
   const toast = useToast();
-
-  // create form
-  const [teamA, setTeamA] = useState('');
-  const [teamB, setTeamB] = useState('');
-  const [tossTime, setTossTime] = useState('');
-  const [note, setNote] = useState('');
-  const [busyCreate, setBusyCreate] = useState(false);
 
   // settle / cancel
   const [settle, setSettle] = useState(null); // {match, result}
@@ -23,30 +17,15 @@ export default function MatchesAdmin() {
   const [busyCancel, setBusyCancel] = useState(false);
 
   const matches = db.matches;
-  const open = matches.filter((m) => m.status === 'upcoming');
+  // matches needing a result first, then the next toss
+  const open = matches
+    .filter((m) => m.status === 'upcoming')
+    .sort((x, y) => isMatchOpen(x) - isMatchOpen(y) || (tossMs(x.tossTime) || Infinity) - (tossMs(y.tossTime) || Infinity) || 0);
+  const waiting = open.filter((m) => !isMatchOpen(m));
+  const inPlay = db.bets.filter((b) => b.game === 'match' && b.status === 'pending').reduce((t, b) => t + b.amount, 0);
   const closed = matches.filter((m) => m.status !== 'upcoming');
 
   const betsOf = (matchId) => db.bets.filter((b) => b.matchId === matchId);
-
-  const doCreate = async (e) => {
-    e.preventDefault();
-    if (!teamA.trim() || !teamB.trim()) {
-      toast.error('Enter both team names');
-      return;
-    }
-    setBusyCreate(true);
-    const res = await createMatch({ teamA, teamB, tossTime, note });
-    setBusyCreate(false);
-    if (res.error) {
-      toast.error(res.error);
-      return;
-    }
-    toast.success(`Match listed — players can now bet on ${teamA} vs ${teamB}`);
-    setTeamA('');
-    setTeamB('');
-    setTossTime('');
-    setNote('');
-  };
 
   const doSettle = async () => {
     if (!settle) return;
@@ -82,56 +61,24 @@ export default function MatchesAdmin() {
     <div>
       <div className="page-h">
         <div>
-          <h2>Real Matches — Toss Betting</h2>
+          <h2>Matches</h2>
           <div className="sub">
             Players bet on which team wins the real toss. Record the winner to settle every bet automatically.
           </div>
         </div>
       </div>
 
-      {/* create match */}
-      <div className="card">
-        <div className="card-t">
-          <Icon name="plus" size={16} /> Add a real match
-        </div>
-        <form onSubmit={doCreate}>
-          <div className="form-row">
-            <div className="field">
-              <label className="label">Team A</label>
-              <input className="input" placeholder="e.g. India" value={teamA} onChange={(e) => setTeamA(e.target.value)} maxLength={40} />
-              {teamA.trim() && <TeamLogoEdit name={teamA} />}
-            </div>
-            <div className="field">
-              <label className="label">Team B</label>
-              <input className="input" placeholder="e.g. Australia" value={teamB} onChange={(e) => setTeamB(e.target.value)} maxLength={40} />
-              {teamB.trim() && <TeamLogoEdit name={teamB} />}
-            </div>
-          </div>
-          <div className="form-row">
-            <div className="field">
-              <label className="label">Toss time (betting closes automatically)</label>
-              <input
-                className="input"
-                type="datetime-local"
-                value={tossTime}
-                onChange={(e) => setTossTime(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label className="label">Note (optional)</label>
-              <input className="input" placeholder="e.g. 1st T20 International, Mumbai" value={note} onChange={(e) => setNote(e.target.value)} />
-            </div>
-          </div>
-          <button className="btn btn-gold" disabled={busyCreate}>
-            {busyCreate ? <span className="spinner" /> : <Icon name="flag" size={15} />}
-            List match for betting
-          </button>
-        </form>
+      <div className="stats mb12">
+        <StatCard icon="flag" label="Open for betting" value={open.length - waiting.length} tone="stat-green" />
+        <StatCard icon="clock" label="Waiting for the result" value={waiting.length} tone={waiting.length ? 'stat-red' : ''} />
+        <StatCard icon="coin" label="Coins in play" value={fmtCoins(inPlay)} />
       </div>
+
+      <AddMatch />
 
       {/* open matches */}
       <SectionTitle icon="clock">
-        Waiting for the toss {open.length > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>{open.length}</span>}
+        Upcoming matches {open.length > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>{open.length}</span>}
       </SectionTitle>
       {open.length === 0 ? (
         <EmptyState icon="flag" title="No open matches" sub="Add a match above. Players bet on which team wins the toss." />
@@ -272,7 +219,7 @@ function OpenMatch({ match, bets, payoutRate, onSettle, onCancel }) {
                 <span className="team-name">{teamName(match, s)}</span>
                 <span className="team-total">{fmtCoins(t.staked)}</span>
                 <span className="team-stake none">{t.count} bet{t.count === 1 ? '' : 's'} · pays {fmtCoins(t.payout)} if they win</span>
-                <TeamLogoEdit name={teamName(match, s)} preview={false} />
+                <TeamLogoEdit name={teamName(match, s)} />
               </div>
             </React.Fragment>
           );
@@ -324,44 +271,5 @@ function OpenMatch({ match, bets, payoutRate, onSettle, onCancel }) {
         </button>
       </div>
     </div>
-  );
-}
-
-/* One logo per team name: it is reused for every match that team plays. */
-function TeamLogoEdit({ name, preview = true }) {
-  const { teamLogos } = useDB();
-  const toast = useToast();
-  const ref = useRef(null);
-  const [busy, setBusy] = useState(false);
-  const has = !!teamLogos?.[teamKey(name)];
-
-  const save = async (logo) => {
-    setBusy(true);
-    const res = await saveTeamLogo(name, logo);
-    setBusy(false);
-    if (res.error) return toast.error(res.error);
-    toast.success(logo ? `Logo saved for ${name.trim()}` : `Logo removed for ${name.trim()}`);
-  };
-  const pick = async (file) => {
-    if (!file) return;
-    if (!LOGO_TYPES.includes(file.type) || file.size > 8 * 1024 * 1024) return toast.error('Use a PNG, JPG or WebP image up to 8 MB');
-    let logo;
-    try {
-      logo = await prepareLogo(file, 160, 160, 88_000); // the server accepts 90,000
-    } catch {
-      return toast.error('Could not read that image. Try another file.');
-    }
-    save(logo);
-  };
-
-  return (
-    <span className="team-logo-edit">
-      {preview && <TeamLogo name={name} size={36} />}
-      <input ref={ref} type="file" hidden accept={LOGO_TYPES.join(',')} aria-label={`Logo for ${name}`} onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
-      <button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={() => ref.current?.click()}>
-        <Icon name="image" size={12} /> {has ? 'Change logo' : 'Upload logo'}
-      </button>
-      {has && <button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={() => save('')}>Remove</button>}
-    </span>
   );
 }

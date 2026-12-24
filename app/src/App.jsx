@@ -39,7 +39,7 @@ function BootGate({ children }) {
 function HomeRedirect() {
   const { user, isAdmin } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={isAdmin ? '/admin' : '/play'} replace />;
+  return <Navigate to={isAdmin ? '/admin' : '/matches'} replace />;
 }
 
 function RequireUser({ children }) {
@@ -56,7 +56,7 @@ function RequireAdmin({ children }) {
   const { user, isAdmin } = useAuth();
   const loc = useLocation();
   if (!user) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
-  if (!isAdmin) return <Navigate to="/play" replace />;
+  if (!isAdmin) return <Navigate to="/matches" replace />;
   return children;
 }
 

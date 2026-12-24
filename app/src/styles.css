@@ -597,3 +597,14 @@ button.team-pick.sel { border-color: var(--gold); background: #2c2a10; }
 .team-logo-edit { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 @media (max-width: 480px) { .team-row { gap: 8px; } .team-pick { padding: 16px 6px 12px; } .team-name { font-size: 20px; } }
 .match-card .row-actions { padding: 14px 0 0 !important; }
+
+/* ---------- owner: add a match ---------- */
+.input { color-scheme: dark; } /* native date picker and its icon */
+.add-match { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.add-teams { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: end; }
+.add-teams .icon-btn { height: 46px; margin-bottom: 14px; }
+.icon-btn:disabled { opacity: 0.45; cursor: default; }
+.add-preview { border: 1.5px dashed var(--line); border-radius: 14px; padding: 16px; }
+.add-preview .match-note { margin: 0; text-align: center; color: var(--muted); }
+.team-logo.blank { background: var(--panel-3); color: var(--muted); font-size: 26px; }
+@media (max-width: 1080px) { .add-match { grid-template-columns: 1fr; } }

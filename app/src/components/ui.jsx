@@ -179,6 +179,7 @@ const ICONS = {
       <path d="M12 14v3.5M8.5 20.5h7" />
     </>
   ),
+  swap: <path d="M4 8.5h15M15.5 5l3.5 3.5-3.5 3.5M20 15.5H5M8.5 12L5 15.5 8.5 19" />,
   menu: <path d="M4 6.5h16M4 12h16M4 17.5h16" />,
   clock: (
     <>

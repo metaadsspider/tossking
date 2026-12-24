@@ -5,8 +5,8 @@ import { useAuth } from '../store/auth';
 import { Icon, Logo } from '../components/ui';
 
 const NAV = [
-  { to: '/play', icon: 'dice', label: 'Play' },
   { to: '/matches', icon: 'flag', label: 'Matches' },
+  { to: '/play', icon: 'dice', label: 'Play' },
   { to: '/deposit', icon: 'deposit', label: 'Deposit' },
   { to: '/withdraw', icon: 'withdraw', label: 'Withdraw' },
   { to: '/history', icon: 'history', label: 'History' },
@@ -22,7 +22,7 @@ export default function UserLayout() {
   return (
     <div className="user-shell">
       <header className="user-head">
-        <Link to="/play" style={{ textDecoration: 'none' }}>
+        <Link to="/matches" style={{ textDecoration: 'none' }}>
           <Logo size={28} />
         </Link>
         <div className="spacer" />

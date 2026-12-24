@@ -24,7 +24,7 @@ export default function Login() {
 
   // already logged in -> straight to the right panel
   if (user) {
-    return <Navigate to={user.role === 'owner' ? '/admin' : '/play'} replace />;
+    return <Navigate to={user.role === 'owner' ? '/admin' : '/matches'} replace />;
   }
 
   const submit = async (e) => {
@@ -47,7 +47,7 @@ export default function Login() {
     }
     loginAs(res.user.id);
     toast.success(`Welcome back, ${res.user.name}`);
-    navigate(res.user.role === 'owner' ? '/admin' : '/play', { replace: true });
+    navigate(res.user.role === 'owner' ? '/admin' : '/matches', { replace: true });
   };
 
   return (

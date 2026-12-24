@@ -13,6 +13,9 @@ const FLAGS = {
   nigeria: 'ng', rwanda: 'rw', tanzania: 'tz', cambodia: 'kh', philippines: 'ph', 'south korea': 'kr',
   france: 'fr', denmark: 'dk',
 };
+export const FLAG_TEAMS = Object.keys(FLAGS)
+  .filter((k) => !['uae', 'usa', 'united states of america'].includes(k))
+  .map((k) => k.replace(/\b\w/g, (c) => c.toUpperCase()));
 const COLORS = ['#c8472f', '#2f6fc8', '#8a4fc4', '#1f8f6a', '#b8641a', '#b03a75', '#4a63b8', '#5f8a1e'];
 
 // "India Women", "Nepal U19", "India A" use the country's flag
