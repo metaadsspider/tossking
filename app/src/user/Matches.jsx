@@ -34,15 +34,6 @@ export default function Matches() {
 
   return (
     <div>
-      <div className="note-box gold">
-        <Icon name="flag" size={16} />
-        <span>
-          <b>Who wins the toss?</b> Pick the team you think will win the real pre-match toss. Betting closes at
-          toss time. The owner then records the winner and every bet settles automatically at the <b>{s.payoutRate}% payout rate</b> — winners get
-          stake × {(1 + s.payoutRate / 100).toFixed(2)}.
-        </span>
-      </div>
-
       <SectionTitle icon="flag">
         Upcoming tosses {upcoming.length > 0 && <span className="badge badge-green" style={{ marginLeft: 8 }}>{upcoming.length} match{upcoming.length === 1 ? '' : 'es'}</span>}
       </SectionTitle>
@@ -51,7 +42,7 @@ export default function Matches() {
         <EmptyState
           icon="flag"
           title="No matches open right now"
-          sub="The owner adds real matches here. You can bet on the toss as soon as one is listed."
+          sub="Check back soon."
         />
       ) : (
         upcoming.map((m) => (
@@ -236,10 +227,6 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
           {busy ? <span className="spinner" /> : <Icon name="coin" size={16} />}
           {busy ? 'Placing…' : `Bet ${amt > 0 ? fmtCoins(amt) + ' coins' : ''} ${pick ? `on ${teamName(match, pick)}` : ''}`}
         </button>
-        <div className="field-hint mt8">
-          Your stake is held immediately and settles automatically the moment the owner records the real toss
-          result.
-        </div>
       </div>}
     </div>
   );

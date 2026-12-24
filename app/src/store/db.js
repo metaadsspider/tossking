@@ -1362,6 +1362,30 @@ export async function fetchAudit() {
   return (await callAPI('GET', '/api/audit')).entries;
 }
 
+// dashboard figures (demo twin of GET /api/stats)
+export async function fetchStats() {
+  if (MODE === 'cloud') return callAPI('GET', '/api/stats');
+  const dayOf = (iso) => new Date(Date.parse(iso) + 330 * 60000).toISOString().slice(0, 10);
+  const sum = (list, f) => list.reduce((t, x) => t + f(x), 0);
+  const settled = db.bets.filter((b) => b.status === 'won' || b.status === 'lost');
+  const deps = db.deposits.filter((d) => d.status === 'approved');
+  const wds = db.withdrawals.filter((w) => w.status === 'approved');
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const day = dayOf(new Date(Date.now() - (6 - i) * 86400000).toISOString());
+    const b = settled.filter((x) => dayOf(x.settledAt) === day);
+    return {
+      day, bets: b.length, players: new Set(b.map((x) => x.userId)).size, staked: sum(b, (x) => x.amount),
+      profit: sum(b, (x) => x.amount - x.payout),
+      deposits: sum(deps.filter((x) => dayOf(x.processedAt) === day), (x) => x.coinsAdded),
+      withdrawals: sum(wds.filter((x) => dayOf(x.processedAt) === day), (x) => x.amount),
+    };
+  });
+  return {
+    days,
+    totals: { profit: sum(settled, (x) => x.amount - x.payout), bets: settled.length, deposits: sum(deps, (x) => x.coinsAdded), withdrawals: sum(wds, (x) => x.amount) },
+  };
+}
+
 /* ================= player safety limits ================= */
 
 export function getLimits(u) {

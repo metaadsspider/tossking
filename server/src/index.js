@@ -1497,6 +1497,38 @@ on('PUT', '/api/logo', async ({ db, body, user: actor, ip }) => {
   return json({ ok: true, logoVersion: version });
 }, { owner: true });
 
+/* ---- owner: dashboard figures ---- */
+
+// Counted in the database, because the app itself only holds the newest few hundred rows.
+// Days are Indian days (UTC+5:30). A bet belongs to the day it settled.
+on('GET', '/api/stats', async ({ db }) => {
+  const day = (col) => `date(${col}, '+330 minutes')`;
+  const recent = (col) => `${day(col)} > date('now', '+330 minutes', '-7 days')`;
+  const [today, bets, deps, wds, totals] = await db.batch([
+    db.prepare("SELECT date('now', '+330 minutes') AS day"),
+    db.prepare(`SELECT ${day('settled_at')} AS day, COUNT(*) AS bets, COUNT(DISTINCT user_id) AS players, SUM(amount) AS staked, SUM(payout) AS paid
+                FROM bets WHERE status IN ('won', 'lost') AND ${recent('settled_at')} GROUP BY 1`),
+    db.prepare(`SELECT ${day('processed_at')} AS day, SUM(coins_added) AS total FROM deposits WHERE status = 'approved' AND ${recent('processed_at')} GROUP BY 1`),
+    db.prepare(`SELECT ${day('processed_at')} AS day, SUM(amount) AS total FROM withdrawals WHERE status = 'approved' AND ${recent('processed_at')} GROUP BY 1`),
+    db.prepare(`SELECT
+      (SELECT COALESCE(SUM(amount - payout), 0) FROM bets WHERE status IN ('won', 'lost')) AS profit,
+      (SELECT COUNT(*) FROM bets WHERE status IN ('won', 'lost')) AS bets,
+      (SELECT COALESCE(SUM(coins_added), 0) FROM deposits WHERE status = 'approved') AS deposits,
+      (SELECT COALESCE(SUM(amount), 0) FROM withdrawals WHERE status = 'approved') AS withdrawals`),
+  ]);
+  const on = (res, d) => (res.results || []).find((r) => r.day === d) || {};
+  const end = Date.parse(today.results[0].day);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(end - (6 - i) * 86400000).toISOString().slice(0, 10);
+    const b = on(bets, d);
+    return {
+      day: d, bets: b.bets || 0, players: b.players || 0, staked: b.staked || 0, profit: (b.staked || 0) - (b.paid || 0),
+      deposits: on(deps, d).total || 0, withdrawals: on(wds, d).total || 0,
+    };
+  });
+  return json({ days, totals: totals.results[0] });
+}, { owner: true });
+
 /* ---- owner: activity log ---- */
 
 on('GET', '/api/audit', async ({ db }) => {
