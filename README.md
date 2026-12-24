@@ -36,7 +36,7 @@ Demo accounts: `owner / Owner@123` · `demo / demo123` (1,000 coins).
 
 ## Real matches workflow
 
-Owner lists a real match (Owner → Real Matches) → players bet on **HEADS/TAILS**
-of the actual pre-match coin toss → owner records the real result → all pending
+Owner lists a real match (Owner → Real Matches) → players bet on **which team wins the
+toss** → owner records the real winner → all pending
 bets settle automatically at stake × 1.95. Postponed match? **Cancel & refund**
 returns every pending stake.

@@ -311,6 +311,27 @@ async function syncLogo() {
   }
 }
 
+const teamLogoCache = {}; // key -> { version, logo }
+
+async function syncTeamLogos(versions) {
+  await Promise.all(
+    Object.entries(versions).map(async ([key, version]) => {
+      if (teamLogoCache[key]?.version === version) return;
+      try {
+        teamLogoCache[key] = await callAPI('GET', `/api/team-logos/${encodeURIComponent(key)}`);
+      } catch { /* the next poll retries */ }
+    })
+  );
+  const next = {};
+  for (const key of Object.keys(versions)) if (teamLogoCache[key]?.logo) next[key] = teamLogoCache[key].logo;
+  const cur = db.teamLogos || {};
+  const keys = Object.keys(next);
+  if (keys.length !== Object.keys(cur).length || keys.some((k) => cur[k] !== next[k])) {
+    db = { ...db, teamLogos: next };
+    notify();
+  }
+}
+
 function applyState(state) {
   db = {
     seededAt: null,
@@ -321,6 +342,7 @@ function applyState(state) {
     adjustments: state.adjustments || [],
     matches: state.matches || [],
     settings: { ...defaultSettings(), siteLogo: db.settings.siteLogo, ...(state.settings || {}) },
+    teamLogos: db.teamLogos || {},
     me: state.me || null, // the logged-in account (owner is NOT part of `users`)
   };
   if (state.me) {
@@ -362,7 +384,7 @@ export async function refresh() {
   try {
     const state = await callAPI('GET', '/api/state');
     applyState(state);
-    await syncLogo();
+    await Promise.all([syncLogo(), syncTeamLogos(state.teamLogoVersions || {})]);
   } catch (e) {
     if (e.status === 401) await hardLogout();
   }
@@ -773,9 +795,31 @@ export async function placeBet(userId, gameId, choiceId, amount) {
 
 /* ================= real matches ================= */
 
-// Betting closes by itself at toss time (only times with a timezone count, same as the server)
-export const tossPassed = (t) => /T.*(Z|[+-]\d\d:\d\d)$/.test(t || '') && Date.parse(t) <= Date.now();
+// Betting closes by itself at toss time (same rules as the server).
+// Older matches stored a bare local time; those were typed on the owner's clock, so read them as IST.
+export const tossMs = (t) => {
+  if (/T.*(Z|[+-]\d\d:\d\d)$/.test(t || '')) return Date.parse(t);
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?$/.test(t || '') ? Date.parse(t + '+05:30') : NaN;
+};
+export const tossPassed = (t) => tossMs(t) <= Date.now();
 export const isMatchOpen = (m) => m.status === 'upcoming' && !tossPassed(m.tossTime);
+
+// 'a' / 'b' -> team name; finished matches from before team betting hold 'heads' / 'tails'
+export const teamName = (m, side) => (side === 'a' ? m.teamA : side === 'b' ? m.teamB : String(side || '').toUpperCase());
+export const teamKey = (name) => String(name || '').trim().slice(0, 40).toLowerCase().replace(/\s+/g, ' ');
+
+export async function saveTeamLogo(team, logo) {
+  if (!teamKey(team)) return { error: 'Enter the team name first' };
+  if (MODE === 'local') {
+    mutate((d) => {
+      d.teamLogos = { ...d.teamLogos };
+      if (logo) d.teamLogos[teamKey(team)] = logo;
+      else delete d.teamLogos[teamKey(team)];
+    });
+    return { ok: true };
+  }
+  return act('PUT', '/api/team-logos', { team, logo });
+}
 
 // <input type="datetime-local"> has no timezone; pin it to the owner's clock
 const toISO = (t) => (t && !Number.isNaN(Date.parse(t)) ? new Date(t).toISOString() : '');
@@ -809,6 +853,10 @@ export async function createMatch({ teamA, teamB, tossTime: localTime, note }) {
       const b = String(teamB || '').trim();
       if (!a || !b) {
         result = { error: 'Enter both team names' };
+        return;
+      }
+      if (teamKey(a) === teamKey(b)) {
+        result = { error: 'The two teams must be different' };
         return;
       }
       const match = {
@@ -877,8 +925,8 @@ export async function placeMatchBet(userId, matchId, pick, amount) {
         result = { error: limited };
         return;
       }
-      if (!['heads', 'tails'].includes(pick)) {
-        result = { error: 'Pick Heads or Tails' };
+      if (!['a', 'b'].includes(pick)) {
+        result = { error: 'Pick a team' };
         return;
       }
 
@@ -889,10 +937,10 @@ export async function placeMatchBet(userId, matchId, pick, amount) {
         userId: u.id,
         username: u.username,
         game: 'match',
-        gameName: `Match Toss — ${m.teamA} vs ${m.teamB}`,
+        gameName: `Toss winner — ${m.teamA} vs ${m.teamB}`,
         matchId,
         choice: pick,
-        choiceLabel: pick.toUpperCase(),
+        choiceLabel: teamName(m, pick),
         result: null,
         resultLabel: null,
         amount: amt,
@@ -911,6 +959,19 @@ export async function placeMatchBet(userId, matchId, pick, amount) {
   return act('POST', `/api/matches/${encodeURIComponent(matchId)}/bet`, { pick, amount });
 }
 
+function refundLocal(d, b, now) {
+  b.status = 'cancelled';
+  b.result = 'cancelled';
+  b.resultLabel = 'REFUNDED';
+  b.win = null;
+  b.settledAt = now;
+  const u = d.users.find((x) => x.id === b.userId);
+  if (u) {
+    u.balance += b.amount;
+    b.balanceAfter = u.balance;
+  }
+}
+
 export async function setMatchResult(matchId, result) {
   if (MODE === 'local') {
     let out;
@@ -920,19 +981,28 @@ export async function setMatchResult(matchId, result) {
         out = { error: 'Match not found or already settled' };
         return;
       }
-      if (!['heads', 'tails'].includes(result)) {
-        out = { error: 'Result must be heads or tails' };
+      if (!['a', 'b'].includes(result)) {
+        out = { error: 'Choose the team that won the toss' };
         return;
       }
       const mult = 1 + d.settings.payoutRate / 100;
       let winners = 0;
+      let settled = 0;
+      let refunded = 0;
       const now = nowISO();
       for (const b of d.bets) {
         if (b.matchId !== matchId || b.status !== 'pending') continue;
+        // old heads/tails bets cannot be decided by a toss winner: refund
+        if (b.choice !== 'a' && b.choice !== 'b') {
+          refundLocal(d, b, now);
+          refunded++;
+          continue;
+        }
+        settled++;
         const won = b.choice === result;
         const payout = won ? Math.round(b.amount * mult) : 0;
         b.result = result;
-        b.resultLabel = result.toUpperCase();
+        b.resultLabel = teamName(m, result);
         b.settledAt = now;
         if (won) {
           winners++;
@@ -953,7 +1023,7 @@ export async function setMatchResult(matchId, result) {
       m.status = 'finished';
       m.result = result;
       m.settledAt = now;
-      out = { ok: true, settled: d.bets.filter((b) => b.matchId === matchId && b.status !== 'pending').length, winners };
+      out = { ok: true, settled, winners, refunded };
     });
     return out;
   }
@@ -973,16 +1043,7 @@ export async function cancelMatch(matchId) {
       let refunded = 0;
       for (const b of d.bets) {
         if (b.matchId !== matchId || b.status !== 'pending') continue;
-        b.status = 'cancelled';
-        b.result = 'cancelled';
-        b.resultLabel = 'REFUNDED';
-        b.win = null;
-        b.settledAt = now;
-        const u = d.users.find((x) => x.id === b.userId);
-        if (u) {
-          u.balance += b.amount;
-          b.balanceAfter = u.balance;
-        }
+        refundLocal(d, b, now);
         refunded++;
       }
       m.status = 'cancelled';

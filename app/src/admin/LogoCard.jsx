@@ -1,36 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { useDB, saveLogo } from '../store/db';
+import { LOGO_TYPES as TYPES, prepareLogo } from '../store/image';
 import { useToast } from '../store/toast';
 import { Icon, Logo } from '../components/ui';
 
-const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_CHARS = 390_000; // the server accepts 400,000
-
-function readFile(file) {
-  return new Promise((res, rej) => {
-    const r = new FileReader();
-    r.onload = () => res(r.result);
-    r.onerror = rej;
-    r.readAsDataURL(file);
-  });
-}
-
-// Shrink to at most 640x256 and keep transparency.
-async function prepareLogo(file) {
-  const img = new Image();
-  img.src = await readFile(file);
-  await img.decode();
-  for (const k of [1, 0.7, 0.5, 0.35]) {
-    const scale = Math.min(1, 640 / img.width, 256 / img.height) * k;
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.width * scale));
-    c.height = Math.max(1, Math.round(img.height * scale));
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const out = c.toDataURL('image/png');
-    if (out.length <= MAX_CHARS) return out;
-  }
-  throw new Error('too big');
-}
 
 export default function LogoCard() {
   const { settings } = useDB();
@@ -44,7 +18,7 @@ export default function LogoCard() {
     if (!TYPES.includes(file.type)) return toast.error('Use a PNG, JPG or WebP image');
     if (file.size > 8 * 1024 * 1024) return toast.error('Image too large (max 8 MB)');
     try {
-      setDraft(await prepareLogo(file));
+      setDraft(await prepareLogo(file, 640, 256, MAX_CHARS));
     } catch {
       toast.error('Could not read that image. Try another file.');
     }

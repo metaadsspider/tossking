@@ -77,9 +77,9 @@ CREATE TABLE IF NOT EXISTS bets (
   game          TEXT NOT NULL,                  -- 'toss' | 'dice' | 'match'
   game_name     TEXT NOT NULL DEFAULT '',
   match_id      TEXT,
-  choice        TEXT NOT NULL DEFAULT '',       -- 'heads' | 'tails' | '1'..'6'
+  choice        TEXT NOT NULL DEFAULT '',       -- 'heads' | 'tails' | '1'..'6' | match: 'a' | 'b'
   choice_label  TEXT NOT NULL DEFAULT '',
-  result        TEXT,                           -- 'heads' | 'tails' | '1'..'6' | 'cancelled'
+  result        TEXT,                           -- same values as choice, or 'cancelled'
   result_label  TEXT,
   amount        INTEGER NOT NULL,
   payout        REAL NOT NULL DEFAULT 0,
@@ -100,9 +100,16 @@ CREATE TABLE IF NOT EXISTS matches (
   toss_time  TEXT NOT NULL DEFAULT '',          -- free text / ISO date shown to players
   note       TEXT NOT NULL DEFAULT '',
   status     TEXT NOT NULL DEFAULT 'upcoming',  -- upcoming | finished | cancelled
-  result     TEXT,                              -- 'heads' | 'tails'
+  result     TEXT,                              -- toss winner: 'a' (team_a) | 'b' (team_b)
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   settled_at TEXT
+);
+
+-- Owner-uploaded team logos, shared by every match of that team
+CREATE TABLE IF NOT EXISTS team_logos (
+  team    TEXT PRIMARY KEY,   -- lower-case team name
+  logo    TEXT NOT NULL,      -- small base64 data URL
+  version TEXT NOT NULL
 );
 
 -- Manual owner balance adjustments (audit trail).

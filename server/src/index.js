@@ -631,6 +631,9 @@ on('GET', '/api/state', async ({ db, user }) => {
 
   const matches = await db.prepare('SELECT * FROM matches ORDER BY created_at DESC').all();
   out.matches = (matches.results || []).map(rowMatch);
+  // name -> version only; the app fetches an image once per version
+  const logos = await db.prepare('SELECT team, version FROM team_logos').all();
+  out.teamLogoVersions = Object.fromEntries((logos.results || []).map((l) => [l.team, l.version]));
 
   if (user.role === 'owner') {
     const users = await db.prepare(`${USER_SELECT} WHERE u.role = 'user' ORDER BY u.created_at ASC`).all();
@@ -1236,14 +1239,49 @@ on('POST', '/api/bets', async (ctx) => {
 
 /* ---- real matches ---- */
 
-// Betting closes by itself at toss time. Only times with a timezone count; older
-// matches stored a bare local time, which the server cannot place on the clock.
-const tossPassed = (t) => /T.*(Z|[+-]\d\d:\d\d)$/.test(t || '') && Date.parse(t) <= Date.now();
+// Betting closes by itself at toss time.
+// Older matches stored a bare local time; those were typed on the owner's clock, so read them as IST.
+const tossMs = (t) => {
+  if (/T.*(Z|[+-]\d\d:\d\d)$/.test(t || '')) return Date.parse(t);
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?$/.test(t || '') ? Date.parse(t + '+05:30') : NaN;
+};
+const tossPassed = (t) => tossMs(t) <= Date.now();
+
+// Match bets are on which team wins the toss: 'a' = team_a, 'b' = team_b.
+const teamKey = (name) => clip(name, 40).toLowerCase().replace(/\s+/g, ' ');
+const teamName = (match, side) => (side === 'a' ? match.team_a : match.team_b);
+
+// Team logos are stored once per team name and reused for every match.
+const MAX_TEAM_LOGO_CHARS = 90_000;
+
+on('GET', '/api/team-logos/:key', async ({ db, params }) => {
+  const row = await db.prepare('SELECT logo, version FROM team_logos WHERE team = ?').bind(teamKey(params.key)).first();
+  return json({ logo: row ? row.logo : '', version: row ? row.version : '' });
+}, { auth: true });
+
+on('PUT', '/api/team-logos', async ({ db, body, user: actor, ip }) => {
+  const key = teamKey(body.team);
+  const logo = String(body.logo || '');
+  if (!key) return json({ error: 'Enter the team name first' }, 400);
+  if (logo.length > MAX_TEAM_LOGO_CHARS) return json({ error: 'Logo is too large — please use a smaller image' }, 400);
+  if (logo && !SHOT_RE.test(logo)) return json({ error: 'Logo must be a PNG, JPG or WebP image' }, 400);
+  if (logo) {
+    await db
+      .prepare('INSERT INTO team_logos (team, logo, version) VALUES (?, ?, ?) ON CONFLICT(team) DO UPDATE SET logo = excluded.logo, version = excluded.version')
+      .bind(key, logo, uid('T_'))
+      .run();
+  } else {
+    await db.prepare('DELETE FROM team_logos WHERE team = ?').bind(key).run();
+  }
+  await audit(db, actor.username, logo ? 'team_logo_changed' : 'team_logo_removed', '', key, ip);
+  return json({ ok: true });
+}, { owner: true });
 
 on('POST', '/api/matches', async ({ db, body, user: actor, ip }) => {
   const teamA = clip(body.teamA, 40);
   const teamB = clip(body.teamB, 40);
   if (!teamA || !teamB) return json({ error: 'Enter both team names' }, 400);
+  if (teamKey(teamA) === teamKey(teamB)) return json({ error: 'The two teams must be different' }, 400);
   const tossTime = clip(body.tossTime, 60);
   if (tossPassed(tossTime)) return json({ error: 'The toss time must be in the future' }, 400);
   const note = clip(body.note, 200);
@@ -1284,7 +1322,7 @@ on('POST', '/api/matches/:id/bet', async (ctx) => {
   if (match.status !== 'upcoming' || tossPassed(match.toss_time)) return json({ error: 'This match is no longer open for bets' }, 400);
 
   const pick = String(body.pick || '');
-  if (!['heads', 'tails'].includes(pick)) return json({ error: 'Pick Heads or Tails' }, 400);
+  if (!['a', 'b'].includes(pick)) return json({ error: 'Pick a team. If you do not see the teams, refresh the page.' }, 400);
   const amt = toInt(body.amount, 10_000_000);
   if (!amt || amt <= 0) return json({ error: 'Enter a valid bet amount' }, 400);
   if (amt < settings.minBet) return json({ error: `Minimum bet is ${settings.minBet} coins` }, 400);
@@ -1297,13 +1335,13 @@ on('POST', '/api/matches/:id/bet', async (ctx) => {
   if (!ok) return json({ error: `Not enough coins — deposit first to keep playing.` }, 400);
 
   const id = uid('B_');
-  const gameName = `Match Toss — ${match.team_a} vs ${match.team_b}`;
+  const gameName = `Toss winner — ${match.team_a} vs ${match.team_b}`;
   await db
     .prepare(
       `INSERT INTO bets (id, user_id, username, game, game_name, match_id, choice, choice_label, amount, status, balance_after)
        VALUES (?, ?, ?, 'match', ?, ?, ?, ?, ?, 'pending', (SELECT balance FROM users WHERE id = ?))`
     )
-    .bind(id, user.id, user.username, gameName, params.id, pick, pick.toUpperCase(), amt, user.id)
+    .bind(id, user.id, user.username, gameName, params.id, pick, teamName(match, pick), amt, user.id)
     .run();
 
   // the owner may have settled/cancelled the match between our check and the insert;
@@ -1324,11 +1362,25 @@ on('POST', '/api/matches/:id/bet', async (ctx) => {
   return json({ bet: rowBet(row) });
 }, { auth: true });
 
-// Owner records the REAL toss result -> all pending bets on the match settle
+// give a stake back, only while the bet is still pending
+const refundBet = (db, b) => [
+  db
+    .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM bets WHERE id = ?) = 'pending'`)
+    .bind(b.amount, b.user_id, b.id),
+  db
+    .prepare(
+      `UPDATE bets SET status = 'cancelled', result = 'cancelled', result_label = 'REFUNDED', settled_at = datetime('now'),
+         balance_after = (SELECT balance FROM users WHERE id = ?)
+       WHERE id = ? AND status = 'pending'`
+    )
+    .bind(b.user_id, b.id),
+];
+
+// Owner records which team won the REAL toss -> all pending bets on the match settle
 // automatically at the platform payout rate (95% -> 1.95x total return).
 on('POST', '/api/matches/:id/result', async ({ db, params, body, user: actor, ip }) => {
   const result = String(body.result || '');
-  if (!['heads', 'tails'].includes(result)) return json({ error: 'Result must be heads or tails' }, 400);
+  if (!['a', 'b'].includes(result)) return json({ error: 'Choose the team that won the toss' }, 400);
 
   // close the match first (guarded) so nobody can settle twice or add late bets
   const closed = await db
@@ -1337,6 +1389,7 @@ on('POST', '/api/matches/:id/result', async ({ db, params, body, user: actor, ip
     .run();
   if (closed.meta.changes !== 1) return json({ error: 'Match not found or already settled' }, 400);
 
+  const match = await db.prepare('SELECT * FROM matches WHERE id = ?').bind(params.id).first();
   const settings = await loadSettings(db);
   const mult = 1 + settings.payoutRate / 100;
   const pend = await db.prepare("SELECT * FROM bets WHERE match_id = ? AND status = 'pending'").bind(params.id).all();
@@ -1344,7 +1397,14 @@ on('POST', '/api/matches/:id/result', async ({ db, params, body, user: actor, ip
 
   const stmts = [];
   let winners = 0;
+  let refunded = 0;
   for (const b of bets) {
+    // bets from before team betting were on heads/tails: a toss winner cannot decide them, so refund
+    if (b.choice !== 'a' && b.choice !== 'b') {
+      refunded++;
+      stmts.push(...refundBet(db, b));
+      continue;
+    }
     const won = b.choice === result;
     const payout = won ? Math.round(b.amount * mult) : 0;
     if (won) {
@@ -1363,13 +1423,13 @@ on('POST', '/api/matches/:id/result', async ({ db, params, body, user: actor, ip
              balance_after = (SELECT balance FROM users WHERE id = ?)
            WHERE id = ? AND status = 'pending'`
         )
-        .bind(won ? 'won' : 'lost', won ? 1 : 0, payout, result, result.toUpperCase(), b.user_id, b.id)
+        .bind(won ? 'won' : 'lost', won ? 1 : 0, payout, result, teamName(match, result), b.user_id, b.id)
     );
   }
   // D1 batches are transactional; chunk to stay well inside statement limits
   for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
-  await audit(db, actor.username, 'match_settled', params.id, `${result}: ${bets.length} bet(s), ${winners} winner(s)`, ip);
-  return json({ ok: true, settled: bets.length, winners });
+  await audit(db, actor.username, 'match_settled', params.id, `${teamName(match, result)} won the toss: ${bets.length - refunded} bet(s), ${winners} winner(s), ${refunded} refund(s)`, ip);
+  return json({ ok: true, settled: bets.length - refunded, winners, refunded });
 }, { owner: true });
 
 // Cancel an upcoming match -> every pending stake is refunded automatically.
@@ -1383,22 +1443,7 @@ on('POST', '/api/matches/:id/cancel', async ({ db, params, user: actor, ip }) =>
   const pend = await db.prepare("SELECT * FROM bets WHERE match_id = ? AND status = 'pending'").bind(params.id).all();
   const bets = pend.results || [];
   const stmts = [];
-  for (const b of bets) {
-    stmts.push(
-      db
-        .prepare(`UPDATE users SET balance = balance + ? WHERE id = ? AND (SELECT status FROM bets WHERE id = ?) = 'pending'`)
-        .bind(b.amount, b.user_id, b.id)
-    );
-    stmts.push(
-      db
-        .prepare(
-          `UPDATE bets SET status = 'cancelled', result = 'cancelled', result_label = 'REFUNDED', settled_at = datetime('now'),
-             balance_after = (SELECT balance FROM users WHERE id = ?)
-           WHERE id = ? AND status = 'pending'`
-        )
-        .bind(b.user_id, b.id)
-    );
-  }
+  for (const b of bets) stmts.push(...refundBet(db, b));
   for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
   await audit(db, actor.username, 'match_cancelled', params.id, `${bets.length} refund(s)`, ip);
   return json({ ok: true, refunded: bets.length });

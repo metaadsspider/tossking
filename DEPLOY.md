@@ -182,9 +182,9 @@ The Worker + D1 setup from Part 2 is required in either case.
 1. Watch the real pre-match coin toss on TV/stream.
 2. Owner panel → **Real Matches → Add a real match** (Team A, Team B, toss
    time). It is instantly open for betting.
-3. Players open **Matches** in the app and bet **HEADS** or **TAILS** with any
+3. Players open **Matches** in the app and pick the **team that wins the toss** with any
    amount (stake is held from their wallet immediately).
-4. When the real toss lands, owner clicks **Real toss = HEADS** (or TAILS) and
+4. When the real toss lands, owner clicks **(team) won the toss** and
    confirms. Every pending bet on that match **settles automatically**:
    - winners: stake × 1.95 credited (the **95% payout rate**)
    - losers: the held stake is lost

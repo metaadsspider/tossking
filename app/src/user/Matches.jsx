@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { useDB, fmtCoins, fmtDateTime, placeMatchBet, isMatchOpen } from '../store/db';
+import { useDB, fmtCoins, fmtDateTime, placeMatchBet, isMatchOpen, teamName, tossMs } from '../store/db';
 import { useToast } from '../store/toast';
 import { Icon, EmptyState, SectionTitle, Badge } from '../components/ui';
+import TeamLogo from '../components/TeamLogo';
 
 const QUICK = [50, 100, 200, 500];
 
 // "2d 4h" / "3h 12m" / "4:09" until toss time
 function countdown(iso, now) {
-  const s = Math.floor((Date.parse(iso) - now) / 1000);
+  const s = Math.floor((tossMs(iso) - now) / 1000);
   if (!(s > 0)) return '';
   const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
   if (d) return `${d}d ${h}h`;
@@ -33,9 +34,8 @@ export default function Matches() {
       <div className="note-box gold">
         <Icon name="flag" size={16} />
         <span>
-          <b>Real match toss betting:</b> the owner lists real matches here. Pick <b>Heads</b> or
-          <b> Tails</b> for the actual pre-match coin toss. When the real toss lands, the owner records the
-          result and every bet settles automatically at the <b>{s.payoutRate}% payout rate</b> — winners get
+          <b>Who wins the toss?</b> Pick the team you think will win the real pre-match toss. Betting closes at
+          toss time. The owner then records the winner and every bet settles automatically at the <b>{s.payoutRate}% payout rate</b> — winners get
           stake × {(1 + s.payoutRate / 100).toFixed(2)}.
         </span>
       </div>
@@ -48,7 +48,7 @@ export default function Matches() {
         <EmptyState
           icon="flag"
           title="No matches open right now"
-          sub="The owner adds real matches here. You will be able to bet on the coin toss as soon as one is listed."
+          sub="The owner adds real matches here. You can bet on the toss as soon as one is listed."
         />
       ) : (
         upcoming.map((m) => (
@@ -64,14 +64,12 @@ export default function Matches() {
               const bets = myBets.filter((b) => b.matchId === m.id);
               return (
                 <div className="row-card" key={m.id}>
-                  <span className="term-ic">
-                    <Icon name="flag" size={18} />
-                  </span>
+                  <span className="team-pair"><TeamLogo name={m.teamA} size={34} /><TeamLogo name={m.teamB} size={34} /></span>
                   <div className="row-main">
                     <div className="row-title">
                       {m.teamA} vs {m.teamB}
                       {m.status === 'finished' ? (
-                        <span className="badge badge-blue">Toss: {(m.result || '').toUpperCase()}</span>
+                        <span className="badge badge-blue">{m.result === 'a' || m.result === 'b' ? `${teamName(m, m.result)} won the toss` : `Toss: ${teamName(m, m.result)}`}</span>
                       ) : (
                         <span className="badge badge-muted">Cancelled — stakes refunded</span>
                       )}
@@ -119,12 +117,15 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
   const mult = 1 + settings.payoutRate / 100;
   const potential = amt > 0 ? Math.round(amt * mult) : 0;
   const bets = myBets.filter((b) => b.matchId === match.id);
-  const inPlay = bets.filter((b) => b.status === 'pending').reduce((t, b) => t + b.amount, 0);
+  const pending = bets.filter((b) => b.status === 'pending');
+  const stakeOn = (side) => pending.filter((b) => b.choice === side).reduce((t, b) => t + b.amount, 0);
+  const returnOn = (side) => pending.filter((b) => b.choice === side).reduce((t, b) => t + Math.round(b.amount * mult), 0);
+  const legacy = pending.filter((b) => b.choice !== 'a' && b.choice !== 'b');
 
   const place = async () => {
     if (busy) return;
     if (!pick) {
-      toast.error('Pick Heads or Tails for this match');
+      toast.error('Pick the team you think will win the toss');
       return;
     }
     setBusy(true);
@@ -134,56 +135,58 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
       toast.error(res.error);
       return;
     }
-    toast.success(`Bet placed — ${fmtCoins(amt)} coins on ${pick.toUpperCase()} for ${match.teamA} vs ${match.teamB}`);
+    toast.success(`Bet placed — ${fmtCoins(amt)} coins on ${teamName(match, pick)} to win the toss`);
     setAmount('');
+    setPick('');
   };
 
   return (
-    <div className="card" style={{ marginTop: 14 }}>
-      <div className="match-head">
-        <div className="match-teams">
-          <span className="match-team">{match.teamA}</span>
-          <span className="match-vs">VS</span>
-          <span className="match-team">{match.teamB}</span>
-        </div>
-        <div className="match-meta">
-          <Icon name="clock" size={13} /> Toss: {match.tossTime ? fmtDateTime(match.tossTime) : 'time to be confirmed'}
-          {left && <span className="countdown">Closes in <b>{left}</b></span>}
-          {!open && <span className="badge badge-warn">Betting closed</span>}
-        </div>
-        {match.note && <div className="match-note">{match.note}</div>}
+    <div className="card match-card">
+      <div className="match-top">
+        <span><Icon name="clock" size={13} /> Toss: {match.tossTime ? fmtDateTime(match.tossTime) : 'time to be confirmed'}</span>
+        {left && <span className="countdown">Closes in <b>{left}</b></span>}
+        {!open && <span className="badge badge-warn">Betting closed</span>}
       </div>
 
-      {bets.length > 0 && (
-        <div className="match-mybets">
-          {bets.map((b) => (
-            <div key={b.id} className="flex" style={{ gap: 8, alignItems: 'center', fontSize: 13 }}>
-              <span className={`badge ${b.status === 'pending' ? 'badge-warn' : b.win ? 'badge-green' : 'badge-red'}`}>
-                {b.status === 'pending' ? 'IN PLAY' : b.win ? 'WON' : 'LOST'}
-              </span>
-              <b>{b.choiceLabel}</b>
-              <span className="text-muted2">stake {fmtCoins(b.amount)}</span>
-              {b.status === 'pending' && inPlay > 0 && <span className="text-muted2">· waiting for the real toss</span>}
-            </div>
-          ))}
+      <div className="team-row" role="group" aria-label="Pick the toss winner">
+        {['a', 'b'].map((side, i) => {
+          const mine = stakeOn(side);
+          return (
+            <React.Fragment key={side}>
+              {i === 1 && <span className="match-vs">VS</span>}
+              <button
+                type="button"
+                className={`team-pick ${pick === side ? 'sel' : ''}`}
+                aria-pressed={pick === side}
+                disabled={!open || busy}
+                onClick={() => setPick(side)}
+              >
+                <TeamLogo name={teamName(match, side)} size={64} />
+                <span className="team-name">{teamName(match, side)}</span>
+                {mine > 0 ? (
+                  <span className="team-stake">Your bet <b>{fmtCoins(mine)}</b> · returns {fmtCoins(returnOn(side))}</span>
+                ) : (
+                  <span className="team-stake none">{open ? (pick === side ? 'Selected' : 'Tap to pick') : 'No bet'}</span>
+                )}
+              </button>
+            </React.Fragment>
+          );
+        })}
+      </div>
+      {match.note && <div className="match-note">{match.note}</div>}
+
+      {legacy.length > 0 && (
+        <div className="note-box mb12">
+          <Icon name="info" size={15} />
+          <span>
+            Your earlier {legacy.map((b) => `${b.choiceLabel} (${fmtCoins(b.amount)})`).join(', ')} bet is refunded in full when
+            this match settles, because betting is now on the toss winner.
+          </span>
         </div>
       )}
 
       {!open && <div className="match-closed">Waiting for the toss result.</div>}
-      {open && <div style={{ padding: '0 16px 16px' }}>
-        <div className="choice-row" style={{ marginBottom: 12 }}>
-          <button className={`choice-btn ${pick === 'heads' ? 'sel-heads' : ''}`} onClick={() => setPick('heads')}>
-            <span className="choice-coin h">H</span>
-            HEADS
-            <span className="choice-note">{match.teamA} calls</span>
-          </button>
-          <button className={`choice-btn ${pick === 'tails' ? 'sel-tails' : ''}`} onClick={() => setPick('tails')}>
-            <span className="choice-coin t">T</span>
-            TAILS
-            <span className="choice-note">{match.teamB} calls</span>
-          </button>
-        </div>
-
+      {open && <div>
         <div className="bet-amount-row">
           <input
             className="input"
@@ -209,13 +212,13 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
         {amt > 0 && pick ? (
           <div className="payout-preview">
             <span>
-              {match.teamA} vs {match.teamB} · {pick.toUpperCase()} · pays {mult.toFixed(2)}x ({settings.payoutRate}% rate)
+              {teamName(match, pick)} wins the toss · pays {mult.toFixed(2)}x ({settings.payoutRate}% rate)
             </span>
             <b>+{fmtCoins(potential)}</b>
           </div>
         ) : (
           <div className="payout-preview" style={{ borderColor: 'var(--line)', background: 'rgba(160,205,184,0.05)', color: 'var(--muted)' }}>
-            <span>Pick the toss side &amp; enter the amount</span>
+            <span>Pick a team &amp; enter the amount</span>
             <b>{settings.payoutRate}% payout</b>
           </div>
         )}
@@ -228,7 +231,7 @@ function MatchBetCard({ match, user, settings, myBets, toast }) {
 
         <button className="btn btn-gold btn-lg btn-block mt12" onClick={place} disabled={busy || amt <= 0}>
           {busy ? <span className="spinner" /> : <Icon name="coin" size={16} />}
-          {busy ? 'Placing…' : `Bet ${amt > 0 ? fmtCoins(amt) + ' coins' : ''} ${pick ? `on ${pick.toUpperCase()}` : ''}`}
+          {busy ? 'Placing…' : `Bet ${amt > 0 ? fmtCoins(amt) + ' coins' : ''} ${pick ? `on ${teamName(match, pick)}` : ''}`}
         </button>
         <div className="field-hint mt8">
           Your stake is held immediately and settles automatically the moment the owner records the real toss
